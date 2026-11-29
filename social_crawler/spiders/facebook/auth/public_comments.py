@@ -52,6 +52,10 @@ class PublicAccessUnavailable(PublicCommentsError):
     pass
 
 
+class PublicRateLimited(PublicAccessUnavailable):
+    """GraphQL trả HTTP 200 kèm lỗi 1675004 "Rate limit exceeded": IP proxy bị Facebook giới hạn."""
+
+
 def public_mode(request: dict) -> bool:
     # Job cũ vẫn là job chỉ định tài khoản. Không bao giờ biến phiên đăng nhập đã chết thành ẩn danh.
     return (
@@ -137,6 +141,9 @@ def parse_page(text, kind):
     if critical:
         if all(str(e.get("code")) == "1675012" for e in critical):
             return None  # Thử lại có giới hạn cùng con trỏ; không bao giờ coi là đã hết bài.
+        if any(str(e.get("code")) == "1675004" for e in critical):
+            # Đo 29/11: proxy public bị giới hạn mà trước đây rơi vào lỗi chung, từng job một đều đốt request rồi lỗi.
+            raise PublicRateLimited("Public GraphQL rate limit exceeded (1675004); no login fallback")
         raise PublicCommentsError("Public GraphQL returned critical errors")
     node = (data.get("data") or {}).get("node")
     if not isinstance(node, dict):
@@ -270,6 +277,10 @@ class PublicCommentsClient:
         for attempt in range(3):
             try:
                 result = parse_page(self._post(kind, body), kind)
+            except PublicRateLimited:
+                # Như HTTP 403/429: nghỉ 30 phút để worker giữ hàng đợi thay vì làm lỗi từng job.
+                self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=1800)
+                raise
             except PublicTemporaryError:
                 if attempt >= 2:
                     self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=300)

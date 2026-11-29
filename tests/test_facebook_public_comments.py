@@ -259,6 +259,17 @@ def test_page_limit_ends_the_job_normally_and_keeps_later_comments(monkeypatch):
     assert client.comments.call_count == 1 and client.replies.call_count == 1
 
 
+def test_rate_limit_1675004_cools_the_queue_down_without_retry(client):
+    client.session.post.return_value = SimpleNamespace(
+        status_code=200,
+        text=json.dumps({"errors": [{"code": 1675004, "severity": "CRITICAL", "message": "Rate limit exceeded"}]}),
+    )
+    with pytest.raises(public.PublicRateLimited):
+        client.comments("123")
+    assert client.requests == 1
+    assert public.queue_hold_reason(client.cache, 10) == "cooldown"
+
+
 def test_stale_query_cools_the_queue_down(client):
     client.session.post.return_value = SimpleNamespace(
         status_code=200, text=json.dumps({"errors": [{"message": "GraphQL document with ID 1 was not found"}]})
