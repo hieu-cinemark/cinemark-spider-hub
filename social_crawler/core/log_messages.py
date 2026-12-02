@@ -451,6 +451,7 @@ MESSAGES: dict[str, str] = {
     "youtube_api_http_error": "YouTube: API trả lỗi HTTP",
     "youtube_api_key_failed": "YouTube: lấy API key thất bại",
     "youtube_channel_done": "YouTube: xong một kênh",
+    "youtube_comment_count_failed": "YouTube: lấy số bình luận thất bại, bỏ qua comment_count",
     "youtube_comment_path1_failed": "YouTube: đường lấy bình luận 1 (onResponseReceivedEndpoints) lỗi",
     "youtube_comment_path2_failed": "YouTube: đường lấy bình luận 2 (twoColumnWatchNextResults) lỗi",
     "youtube_comment_path3_failed": "YouTube: đường lấy bình luận 3 (engagementPanels) lỗi",

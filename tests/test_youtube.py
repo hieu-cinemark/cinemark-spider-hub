@@ -6,8 +6,9 @@ import pytest
 
 from social_crawler.consumer import dispatch
 from social_crawler.consumer.jobs import youtube as job
+from social_crawler.spiders.youtube.comment.comment import extract_comment_count
 from social_crawler.spiders.youtube.search import search
-from social_crawler.spiders.youtube.utils import parse_relative_time, parse_view_count
+from social_crawler.spiders.youtube.utils import parse_comment_count, parse_relative_time, parse_view_count
 
 
 @pytest.mark.parametrize(
@@ -308,3 +309,79 @@ def test_proxy_lease_rotates_and_holds(monkeypatch):
     assert proxy_lease.claim("facebook", "acc3", cache) is None  # mọi proxy đang bận -> job chờ
     proxy_lease.release(first, "acc1", cache)
     assert proxy_lease.claim("facebook", "acc3", cache)["id"] == 1  # acc1 xong -> acc3 được đôn lên ngay
+
+
+# ---- Số bình luận (InnerTube /next) ----
+
+
+def _panel(text, key="targetId"):
+    return {
+        "engagementPanelSectionListRenderer": {
+            key: "engagement-panel-comments-section",
+            "header": {"engagementPanelTitleHeaderRenderer": {"contextualInfo": {"runs": [{"text": text}]}}},
+        }
+    }
+
+
+def _entry_point(comment_count):
+    return {
+        "contents": {
+            "twoColumnWatchNextResults": {
+                "results": {
+                    "results": {
+                        "contents": [
+                            {
+                                "itemSectionRenderer": {
+                                    "contents": [{"commentsEntryPointHeaderRenderer": {"commentCount": comment_count}}]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+
+
+def test_extract_comment_count_from_engagement_panel():
+    data = {"engagementPanels": [{"engagementPanelSectionListRenderer": {"targetId": "other"}}, _panel("1,7 N")]}
+    assert extract_comment_count(data) == 1700
+    assert extract_comment_count({"engagementPanels": [_panel("551", key="panelIdentifier")]}) == 551
+
+
+def test_extract_comment_count_from_entry_point_header():
+    assert extract_comment_count(_entry_point({"simpleText": "1.234"})) == 1234
+    assert extract_comment_count(_entry_point({"runs": [{"text": "1.2K"}]})) == 1200
+
+
+def test_extract_comment_count_none_when_missing():
+    assert extract_comment_count({}) is None
+    assert (
+        extract_comment_count({"engagementPanels": [{"engagementPanelSectionListRenderer": {"targetId": "x"}}]}) is None
+    )
+    assert extract_comment_count(_entry_point({"simpleText": "Bình luận đã bị tắt"})) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("551", 551),
+        ("1.2K", 1200),
+        ("1,7 N", 1700),
+        ("2,3 Tr", 2_300_000),
+        ("1.234", 1234),
+        ("1.234 N", 1_234_000),
+        ("", None),
+        (None, None),
+        ("abc", None),
+    ],
+)
+def test_parse_comment_count(text, expected):
+    assert parse_comment_count(text) == expected
+
+
+def test_post_value_comment_count_only_when_present():
+    assert job._post_value({"video_id": "v1", "comment_count": 12}, {}, None)["comment_count"] == 12
+    assert job._post_value({"video_id": "v1", "comment_count": 0}, {}, None)["comment_count"] == 0
+    assert "comment_count" not in job._post_value({"video_id": "v1"}, {}, None)
+    assert "comment_count" not in job._post_value({"video_id": "v1", "comment_count": None}, {}, None)

@@ -38,6 +38,34 @@ def parse_view_count(text) -> int:
     return int(digits) if digits.isdigit() else 0
 
 
+_THOUSANDS_RE = re.compile(r"^\d{1,3}([.,]\d{3})+$")
+
+
+def parse_comment_count(text) -> int | None:
+    """Số bình luận từ chuỗi YouTube hiển thị; None khi không đọc được (KHÔNG trả 0 để không lẫn với "0 bình luận").
+    Khác parse_view_count ở chỗ dấu . / , dạng nhóm 3 chữ số là dấu phân cách nghìn: "1.234" -> 1234, "1.234 N" -> 1234000,
+    "551" -> 551, "1.2K" -> 1200, "1,7 N" -> 1700, "2,3 Tr" -> 2300000."""
+    if isinstance(text, bool):
+        return None
+    if isinstance(text, (int, float)):
+        return int(text)
+    raw = str(text or "").replace("\xa0", " ").strip()
+    match = _NUM_RE.search(raw)
+    if not match:
+        return None
+    number, suffix = match.group(1).rstrip(".,"), (match.group(2) or "").lower()
+    grouped = bool(_THOUSANDS_RE.match(number))
+    try:
+        if grouped:
+            value = int(re.sub(r"[.,]", "", number))
+            return value * _SUFFIX[suffix] if suffix else value
+        if suffix:
+            return int(float(number.replace(",", ".")) * _SUFFIX[suffix])
+        return int(number) if number.isdigit() else None
+    except ValueError:
+        return None
+
+
 _REL_UNITS = (
     (("giây", "second"), 1),
     (("phút", "minute"), 60),

@@ -37,7 +37,7 @@ from social_crawler.runtime.task_queue import is_platform_draining
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.youtube.channel.channel import get_channel_videos
 from social_crawler.spiders.youtube.client import resolve_channel_id_from_handle
-from social_crawler.spiders.youtube.comment.comment import get_video_comments
+from social_crawler.spiders.youtube.comment.comment import get_comment_count, get_video_comments
 from social_crawler.spiders.youtube.detail.detail import get_video_meta
 from social_crawler.spiders.youtube.hashtag.hashtag import TABS as HASHTAG_TABS
 from social_crawler.spiders.youtube.hashtag.hashtag import hashtag_pages
@@ -192,6 +192,7 @@ def _post_value(meta: dict[str, Any], stub: dict[str, Any], keyword_id: str | No
         "channel_url": f"https://www.youtube.com/{handle}" if handle else None,
         "view_count": meta.get("view_count") or stub.get("view_count") or 0,
         "like_count": meta.get("like_count") or 0,
+        **({"comment_count": meta["comment_count"]} if meta.get("comment_count") is not None else {}),
         "duration_seconds": meta.get("duration_seconds"),
         "create_time": meta.get("timestamp") or parse_relative_time(stub.get("published_time")),
         "thumbnail": meta.get("thumbnail"),
@@ -220,10 +221,18 @@ async def _publish_videos(
     async def meta_of(stub: dict[str, Any]) -> dict[str, Any]:
         async with sem:
             try:
-                return await get_video_meta(stub["video_id"], proxy=proxy) or {"video_id": stub["video_id"]}
+                meta = await get_video_meta(stub["video_id"], proxy=proxy) or {"video_id": stub["video_id"]}
             except Exception as exc:  # noqa: BLE001 - thiếu metadata vẫn giữ video
                 logger.warning("youtube_meta_failed", video_id=stub["video_id"], error=exc)
                 return {"video_id": stub["video_id"]}
+            try:  # một request /next thêm mỗi video; lỗi thì bỏ comment_count, không chặn việc gửi post
+                count = await get_comment_count(stub["video_id"], proxy=proxy)
+            except Exception as exc:  # noqa: BLE001 - thiếu số bình luận vẫn gửi video
+                logger.warning("youtube_comment_count_failed", video_id=stub["video_id"], error=exc)
+                count = None
+            if count is not None:
+                meta = {**meta, "comment_count": count}
+            return meta
 
     want_transcripts = bool(get_setting("youtube_transcripts"))
     transcript_sem = asyncio.Semaphore(TRANSCRIPT_CONCURRENCY)

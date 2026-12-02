@@ -53,6 +53,11 @@ def _setup(monkeypatch, transcripts, switch=True, lane="http://lane"):
 
     monkeypatch.setattr(job, "get_transcript", fake_transcript)
     monkeypatch.setattr(job, "get_video_meta", fake_meta)
+
+    async def fake_count(video_id, proxy=None):
+        return None
+
+    monkeypatch.setattr(job, "get_comment_count", fake_count)
     monkeypatch.setattr(job, "lane_proxy", no_proxy)
     monkeypatch.setattr(job, "get_setting", lambda key: {"youtube_transcripts": switch}[key])
     monkeypatch.setattr(job, "log_crawled_post", lambda *a, **k: None)
@@ -119,3 +124,20 @@ def test_every_exit_blocked_pauses_transcripts(monkeypatch):
     assert f"{job.TRANSCRIPT_DONE_KEY}:a" not in cache.keys  # lấy lại sau khi hết nghỉ
     asyncio.run(job._publish_videos(cache, kafka, [{"video_id": "b"}], None))
     assert "b" not in calls and "transcript" not in kafka.values[-1]  # đang nghỉ: không gọi YouTube
+
+
+def test_comment_count_sent_and_failure_does_not_block(monkeypatch):
+    _setup(monkeypatch, {"a": None, "b": None})
+
+    async def fake_count(video_id, proxy=None):
+        if video_id == "b":
+            raise RuntimeError("next down")
+        return 42
+
+    monkeypatch.setattr(job, "get_comment_count", fake_count)
+    kafka = _Kafka()
+    sent = asyncio.run(job._publish_videos(_Cache(), kafka, [{"video_id": "a"}, {"video_id": "b"}], None))
+    assert sent == 2
+    by_id = {v["video_id"]: v for v in kafka.values}
+    assert by_id["a"]["comment_count"] == 42
+    assert "comment_count" not in by_id["b"]

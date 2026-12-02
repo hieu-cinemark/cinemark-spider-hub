@@ -10,7 +10,7 @@ from social_crawler.spiders.youtube.client import (
     get_youtube_api_url,
 )
 from social_crawler.spiders.youtube.config import ENDPOINT_NEXT
-from social_crawler.spiders.youtube.utils import parse_view_count
+from social_crawler.spiders.youtube.utils import parse_comment_count, parse_view_count
 
 logger = Logger.get(__name__)
 
@@ -156,6 +156,56 @@ def extract_comment_continuation_token(data: dict) -> str:
         logger.debug("youtube_comment_path4_failed", path="framework_updates", error=e)
 
     return None
+
+
+def _text_of(node) -> str:
+    """simpleText hoặc ghép runs của một nút văn bản InnerTube."""
+    if not isinstance(node, dict):
+        return ""
+    return node.get("simpleText") or "".join(r.get("text", "") for r in node.get("runs") or [])
+
+
+def extract_comment_count(data: dict) -> int | None:
+    """Số bình luận từ phản hồi /next. Thứ tự: (a) engagementPanels -> panel 'engagement-panel-comments-section' ->
+    engagementPanelSectionListRenderer.header.engagementPanelTitleHeaderRenderer.contextualInfo.runs[0].text;
+    (b) contents.twoColumnWatchNextResults.results.results.contents[].itemSectionRenderer.contents[]
+    .commentsEntryPointHeaderRenderer.commentCount (simpleText/runs). Không đọc được/tắt bình luận -> None (không phải 0)."""
+    for panel in data.get("engagementPanels") or []:
+        renderer = panel.get("engagementPanelSectionListRenderer") or {}
+        if "engagement-panel-comments-section" not in (renderer.get("targetId"), renderer.get("panelIdentifier")):
+            continue
+        info = (renderer.get("header") or {}).get("engagementPanelTitleHeaderRenderer", {}).get("contextualInfo") or {}
+        runs = info.get("runs") or []
+        count = parse_comment_count(runs[0].get("text") if runs else info.get("simpleText"))
+        if count is not None:
+            return count
+    results = (
+        data.get("contents", {})
+        .get("twoColumnWatchNextResults", {})
+        .get("results", {})
+        .get("results", {})
+        .get("contents")
+        or []
+    )
+    for item in results:
+        for content in item.get("itemSectionRenderer", {}).get("contents") or []:
+            header = content.get("commentsEntryPointHeaderRenderer")
+            if header:
+                count = parse_comment_count(_text_of(header.get("commentCount")))
+                if count is not None:
+                    return count
+    return None
+
+
+async def get_comment_count(video_id: str, proxy: str | None = None) -> int | None:
+    """Một request /next (cùng client/context/proxy với get_video_comments) để đọc tổng số bình luận; lỗi mạng/HTTP thì ném
+    ngoại lệ để chỗ gọi quyết định (job bỏ qua comment_count)."""
+    api_key = await get_youtube_api_key(proxy=proxy)
+    url_next = get_youtube_api_url(ENDPOINT_NEXT, api_key)
+    async with create_httpx_client(proxy=proxy) as client:
+        resp = await client.post(url_next, json={"context": get_context(), "videoId": video_id})
+        resp.raise_for_status()
+        return extract_comment_count(resp.json())
 
 
 def parse_comment_entities(data: dict) -> dict:
