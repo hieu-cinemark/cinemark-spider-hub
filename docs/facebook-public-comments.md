@@ -15,6 +15,7 @@ Explicit `access_mode=authenticated` and legacy queued messages without a mode r
 ## Pagination and error behavior
 
 - Comments use `POST_PERMALINK_DIALOG` with `REVERSE_CHRONOLOGICAL_UNFILTERED_INTENT_V1`.
+- Top-level comments use the post's **real feedback ID read from the logged-out post page** (`feedback:pfbid...`), cached 30 days under `facebook:public_comments:feedback:<post_id>`. Since ~2026-11-06 Facebook returns `node: null` for the old guessed ID `base64("feedback:<numeric post id>")`; that ID is now only the last fallback (job without `post_url`, or the post page failed with a temporary error). Resolving costs one extra HTML request per post, once.
 - Replies use the **feedback ID and expansion token returned by the server**, not an inferred comment feedback ID. The depth-1 connection is paginated; nested depth-2 threads are outside this integration's coverage.
 - Empty critical `1675012` pages retry the same cursor at most twice after the first attempt, with backoff. Persistent failure is incomplete, not a successful zero-comment result.
 - Unknown response structure, repeated cursor, missing reply metadata for a known reply count, exhausted request budget, critical errors and failed Kafka acknowledgement all fail visibly. Already published records are retained. A later job can retry.

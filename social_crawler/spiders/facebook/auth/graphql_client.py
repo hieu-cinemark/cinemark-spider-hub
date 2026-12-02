@@ -182,7 +182,15 @@ class FacebookGraphQLClient(CometGraphQLClient):
         return headers
 
     def _comment_target_id(self, post_id: str) -> str:
-        return _feedback_id(post_id)
+        """Feedback id của bài. 02/12/2026: id ghép không còn đúng (Facebook dùng feedback:pfbid...); dùng id thật mà
+        luồng bình luận công khai đã đọc từ trang bài và cache, chưa có thì mới ghép như cũ."""
+        from social_crawler.spiders.facebook.auth.public_comments import PublicCommentsError, feedback_cache_key
+
+        try:
+            cached = self._redis.get(feedback_cache_key(post_id))
+        except PublicCommentsError:  # id không phải số bài (dạng ghép lạ): giữ cách cũ
+            cached = None
+        return cached if isinstance(cached, str) and cached else _feedback_id(post_id)
 
     def _get_comments_cache(self):
         from social_crawler.spiders.facebook.auth.sdk_fallback import ensure_recipe

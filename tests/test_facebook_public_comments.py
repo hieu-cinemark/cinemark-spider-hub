@@ -402,3 +402,84 @@ def test_public_hold_waits_for_facebook_search(monkeypatch):
     monkeypatch.setattr(gates, "facebook_search_waiting", lambda: False)
     monkeypatch.setattr(queues, "facebook_search_waiting", lambda: False)
     assert gates._public_hold_reason() is None
+
+
+# --- Feedback id thật từ trang bài (02/12/2026: id ghép base64("feedback:<số bài>") trả node null cho mọi bài) -------
+def _fid(text):
+    return base64.b64encode(f"feedback:{text}".encode()).decode()
+
+
+def _page_html(post="123", main="pfbidMAIN", others=("pfbidOTHER",)):
+    filler = "x" * 2000  # đẩy feedback của bài gợi ý ra khỏi cửa sổ quanh post_id
+    parts = [f'{{"feedback":{{"id":"{_fid(o)}"}}}}{filler}' for o in others]
+    parts.append(f'{{"post_id":"{post}","feedback":{{"id":"{_fid(main)}"}}}}')
+    return "".join(parts)
+
+
+def _gql_variables(call):
+    return json.loads(call.kwargs["data"]["variables"])
+
+
+def test_feedback_candidates_put_the_posts_own_feedback_first_and_dedupe():
+    html = _page_html(others=("pfbidA", "pfbidB")) + f'"{_fid("pfbidA")}"'
+    assert public.feedback_candidates(html, "123") == [_fid("pfbidMAIN"), _fid("pfbidA"), _fid("pfbidB")]
+    assert public.feedback_candidates(html, "123", limit=1) == [_fid("pfbidMAIN")]
+
+
+def test_post_page_url_uses_www_host():
+    assert public.post_page_url("https://web.facebook.com/p/posts/pfbid1") == "https://www.facebook.com/p/posts/pfbid1"
+    assert public.post_page_url("https://m.facebook.com/reel/9") == "https://www.facebook.com/reel/9"
+
+
+def test_comments_resolve_feedback_from_post_page_then_cache_it(client, monkeypatch):
+    html = Mock(return_value=_page_html(main="pfbidREAL", others=("pfbidSUGGESTED",)))
+    monkeypatch.setattr(client, "_html", html)
+    missing = json.dumps({"data": {"node": None}})
+    client.session.post.side_effect = [
+        SimpleNamespace(status_code=200, text=missing),  # thử nhầm thì sang ứng viên kế
+        SimpleNamespace(status_code=200, text=response([node("1")], "c1", True)),
+        SimpleNamespace(status_code=200, text=response([node("2")])),
+    ]
+    monkeypatch.setattr(public, "feedback_candidates", lambda h, p: [_fid("pfbidSUGGESTED"), _fid("pfbidREAL")])
+    nodes, info = client.comments("123", post_url="https://web.facebook.com/page/posts/pfbidURL")
+    assert [n["legacy_fbid"] for n in nodes] == ["1"] and info["end_cursor"] == "c1"
+    html.assert_called_once_with("https://www.facebook.com/page/posts/pfbidURL")
+    assert client.cache.get(public.feedback_cache_key("123")) == _fid("pfbidREAL")
+    # Trang sau dùng id đã cache, không đọc lại trang bài.
+    client.comments("123", "c1", post_url="https://web.facebook.com/page/posts/pfbidURL")
+    assert html.call_count == 1
+    assert _gql_variables(client.session.post.call_args)["id"] == _fid("pfbidREAL")
+
+
+def test_comments_without_url_or_page_keep_the_legacy_id(client, monkeypatch):
+    client.session.post.return_value = SimpleNamespace(status_code=200, text=response([node("1")]))
+    client.comments("123")
+    assert _gql_variables(client.session.post.call_args)["id"] == public.legacy_feedback_id("123")
+    monkeypatch.setattr(client, "_html", Mock(side_effect=public.PublicTemporaryError("down")))
+    client.comments("456", post_url="https://www.facebook.com/x/posts/1")
+    assert _gql_variables(client.session.post.call_args)["id"] == public.legacy_feedback_id("456")
+
+
+def test_no_candidate_reaches_the_post_reports_unavailable(client, monkeypatch):
+    monkeypatch.setattr(client, "_html", Mock(return_value=_page_html()))
+    client.session.post.return_value = SimpleNamespace(status_code=200, text=json.dumps({"data": {"node": None}}))
+    with pytest.raises(public.PublicNodeMissing):
+        client.comments("123", post_url="https://www.facebook.com/x/posts/1")
+    assert client.cache.get(public.feedback_cache_key("123")) is None
+
+
+def test_rate_limit_while_trying_candidates_stops_immediately(client, monkeypatch):
+    monkeypatch.setattr(client, "_html", Mock(return_value=_page_html()))
+    limited = json.dumps({"errors": [{"message": "Rate limit exceeded", "severity": "CRITICAL", "code": 1675004}]})
+    client.session.post.return_value = SimpleNamespace(status_code=200, text=limited)
+    with pytest.raises(public.PublicRateLimited):
+        client.comments("123", post_url="https://www.facebook.com/x/posts/1")
+    assert client.session.post.call_count == 1
+
+
+def test_spider_passes_the_post_url_to_the_client(monkeypatch):
+    spider, client = make_spider(
+        monkeypatch, [([node("1")], {"has_next_page": False})], include_replies=False, post_url="https://fb.test/p/1"
+    )
+    collect(spider)
+    assert client.comments.call_args.kwargs == {"post_url": "https://fb.test/p/1"}

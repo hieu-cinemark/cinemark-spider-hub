@@ -107,7 +107,9 @@ class FacebookPublicCommentsSpider(scrapy.Spider):
             seen_cursors = set()
             page = 0
             while True:
-                nodes, info = await asyncio.to_thread(self._client.comments, self.target_post_id, cursor)
+                nodes, info = await asyncio.to_thread(
+                    self._client.comments, self.target_post_id, cursor, post_url=self.post_url
+                )
                 for node in nodes:
                     item = await self._emit(node)
                     if item is not None:

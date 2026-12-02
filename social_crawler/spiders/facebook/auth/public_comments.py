@@ -10,13 +10,16 @@ import argparse
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from datetime import UTC, datetime
 
 import requests
+from curl_cffi import requests as cffi_requests
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.spiders.common.comet_parse import parse_graphql_response
 from social_crawler.spiders.facebook.auth.http_refresh import public_proxy
@@ -52,6 +55,10 @@ class PublicAccessUnavailable(PublicCommentsError):
     pass
 
 
+class PublicNodeMissing(PublicAccessUnavailable):
+    """GraphQL trả `node: null`: id hỏi không trỏ tới bài nào khách xem được (bài riêng tư, hoặc feedback id sai)."""
+
+
 class PublicRateLimited(PublicAccessUnavailable):
     """GraphQL trả HTTP 200 kèm lỗi 1675004 "Rate limit exceeded": IP proxy bị Facebook giới hạn."""
 
@@ -73,6 +80,50 @@ def numeric_post_id(value: str) -> str:
     if len(parts) == 2 and all(p.isascii() and p.isdigit() for p in parts):
         return parts[1]
     raise PublicCommentsError("Anonymous comments require the numeric post ID recorded in the database")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Feedback id thật của bài (02/12/2026). Từ ~06/11 Facebook không còn nhận id ghép base64("feedback:<số bài>") - truy vấn
+# trả `node: null` cho mọi bài, bình luận ngừng về suốt gần 4 tuần. Id đúng nay dạng base64("feedback:pfbid...") và
+# khác cả pfbid trên URL, nên phải đọc từ trang bài (HTML khách xem được có sẵn nó). Đã kiểm 02/12 với bài rapphim.vn:
+# id lấy từ HTML cho đúng danh sách bình luận như thư viện XD-MHLOO/facebook-gql-scraper (MIT) lấy qua GraphQL.
+# ---------------------------------------------------------------------------------------------------------------------
+FEEDBACK_CACHE_TTL_SECONDS = 30 * 86400
+MAX_FEEDBACK_CANDIDATES = 3
+_FEEDBACK_TOKEN = re.compile(r'"(ZmVlZGJhY2s6[A-Za-z0-9+/=]+)"')
+HTML_HEADERS = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+
+def legacy_feedback_id(post_id: str) -> str:
+    """Id ghép kiểu cũ - chỉ còn là phương án cuối khi không đọc được trang bài."""
+    return base64.b64encode(f"feedback:{numeric_post_id(post_id)}".encode()).decode()
+
+
+def feedback_cache_key(post_id: str) -> str:
+    return f"facebook:public_comments:feedback:{numeric_post_id(post_id)}"
+
+
+def post_page_url(post_url: str) -> str:
+    """URL trang bài cho khách: đưa web./m./mbasic. về www. (cùng nội dung, ít bị chuyển hướng đăng nhập hơn)."""
+    return re.sub(r"^https?://(?:web|m|mbasic)\.facebook\.com", "https://www.facebook.com", str(post_url).strip())
+
+
+def feedback_candidates(html: str, post_id: str, limit: int = MAX_FEEDBACK_CANDIDATES) -> list[str]:
+    """Các feedback id trong HTML trang bài, đúng thứ tự thử: id nằm cạnh `"post_id":"<số bài>"` trước (chính là bài),
+    còn lại theo thứ tự xuất hiện (trang còn chứa feedback của bài gợi ý). Tối đa `limit` id để giới hạn số request."""
+    marker = f'"post_id":"{numeric_post_id(post_id)}"'
+    near, rest, seen = [], [], set()
+    for match in _FEEDBACK_TOKEN.finditer(html):
+        token = match.group(1)
+        if token in seen:
+            continue
+        seen.add(token)
+        window = html[max(0, match.start() - 1500) : match.end() + 1500]
+        (near if marker in window else rest).append(token)
+    return (near + rest)[:limit]
 
 
 def payload(kind, identifier, doc_id, cursor=None, expansion_token=None):
@@ -147,7 +198,7 @@ def parse_page(text, kind):
         raise PublicCommentsError("Public GraphQL returned critical errors")
     node = (data.get("data") or {}).get("node")
     if not isinstance(node, dict):
-        raise PublicAccessUnavailable("Post/comment is unavailable to the anonymous actor")
+        raise PublicNodeMissing("Post/comment is unavailable to the anonymous actor")
     if kind == "comments":
         connection = (node.get("comment_rendering_instance_for_feed_location") or {}).get("comments")
     else:
@@ -222,7 +273,9 @@ class PublicCommentsClient:
     def close(self):
         self.session.close()
 
-    def _post(self, kind, body):
+    def _send(self, send):
+        """Gửi MỘT request qua proxy công khai với đủ rào chắn: khoá proxy, cooldown, trần request mỗi job / mỗi ngày,
+        khoảng nghỉ giữa request. `send()` thực hiện request và trả response."""
         scope = f"facebook:public_comments:proxy:{self.proxy_id}"
         lock, owner = f"{scope}:lock", uuid.uuid4().hex
         if not self.cache.set_nx(lock, owner, ttl_seconds=120):
@@ -244,22 +297,9 @@ class PublicCommentsClient:
                 time.sleep(min(delay, self.interval))
             self.cache.set(f"{scope}:last_request", time.time(), ttl_seconds=86400)
             self.requests += 1
-            self.session.cookies.clear()
             try:
-                response = self.session.post(
-                    GRAPHQL_URL,
-                    data=body,
-                    timeout=20,
-                    allow_redirects=False,
-                    headers={
-                        "user-agent": "Mozilla/5.0",
-                        "content-type": "application/x-www-form-urlencoded",
-                        "origin": "https://www.facebook.com",
-                        "referer": "https://www.facebook.com/",
-                        "x-fb-friendly-name": OPERATIONS[kind],
-                    },
-                )
-            except requests.RequestException:
+                response = send()
+            except requests.RequestException, cffi_requests.RequestsError:
                 raise PublicTemporaryError("Public request network failure; no account was used") from None
             if response.status_code in (403, 429):
                 self.cache.set(f"{scope}:cooldown", 1, ttl_seconds=1800)
@@ -272,7 +312,41 @@ class PublicCommentsClient:
         finally:
             self.cache.delete_if_equals(lock, owner)
 
+    def _post(self, kind, body):
+        def send():
+            self.session.cookies.clear()
+            return self.session.post(
+                GRAPHQL_URL,
+                data=body,
+                timeout=20,
+                allow_redirects=False,
+                headers={
+                    "user-agent": "Mozilla/5.0",
+                    "content-type": "application/x-www-form-urlencoded",
+                    "origin": "https://www.facebook.com",
+                    "referer": "https://www.facebook.com/",
+                    "x-fb-friendly-name": OPERATIONS[kind],
+                },
+            )
+
+        return self._send(send)
+
+    def _html(self, url):
+        """GET trang bài như khách (curl_cffi giả trình duyệt, cùng proxy, không cookie), chung rào chắn với GraphQL."""
+
+        def send():
+            with cffi_requests.Session(
+                impersonate=CURL_CFFI_IMPERSONATE_TARGET,
+                proxies={"http": self.proxy_url, "https": self.proxy_url},
+                trust_env=False,
+            ) as session:
+                return session.get(url, headers=HTML_HEADERS, timeout=25, allow_redirects=True)
+
+        return self._send(send)
+
     def page(self, kind, identifier, cursor=None, expansion_token=None):
+        """Một trang bình luận / reply theo feedback id `identifier`: thử lại có giới hạn khi lỗi tạm hoặc 1675012, đặt
+        cooldown cho proxy khi bị giới hạn tốc độ hoặc query cũ. `node: null` ném PublicNodeMissing (id không trỏ tới bài)."""
         body = payload(kind, identifier, self.doc_ids[kind], cursor, expansion_token)
         for attempt in range(3):
             try:
@@ -313,9 +387,29 @@ class PublicCommentsClient:
         self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=300)
         raise PublicCommentsError("Public pagination repeatedly returned 1675012; crawl is incomplete")
 
-    def comments(self, post_id, cursor=None):
-        feedback = base64.b64encode(f"feedback:{numeric_post_id(post_id)}".encode()).decode()
-        return self.page("comments", feedback, cursor)
+    def comments(self, post_id, cursor=None, post_url=None):
+        """Một trang bình luận của bài. Feedback id thật lấy từ cache; chưa có và job có `post_url` thì đọc trang bài, thử
+        lần lượt các ứng viên (`node: null` -> ứng viên kế) rồi cache 30 ngày id cho ra bình luận. Không có URL, hoặc
+        đọc trang lỗi tạm, thì quay về id ghép kiểu cũ."""
+        key = feedback_cache_key(post_id)
+        cached = self.cache.get(key)
+        if cached:
+            return self.page("comments", cached, cursor)
+        legacy = legacy_feedback_id(post_id)
+        if cursor is not None or not post_url:
+            return self.page("comments", legacy, cursor)
+        try:
+            candidates = feedback_candidates(self._html(post_page_url(post_url)), post_id)
+        except PublicTemporaryError:
+            candidates = []  # trang bài lỗi mạng tạm: vẫn thử id ghép cũ thay vì bỏ cả job
+        for token in [*candidates, legacy]:
+            try:
+                result = self.page("comments", token, None)
+            except PublicNodeMissing:
+                continue  # id này không trỏ tới bài (feedback của bài gợi ý / id ghép cũ): thử ứng viên kế
+            self.cache.set(key, token, ttl_seconds=FEEDBACK_CACHE_TTL_SECONDS)
+            return result
+        raise PublicNodeMissing("Post/comment is unavailable to the anonymous actor")
 
     def replies(self, feedback_id, expansion_token, cursor=None):
         return self.page("replies", feedback_id, cursor, expansion_token)
