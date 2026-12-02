@@ -105,3 +105,13 @@ Scheduled Facebook comment rounds no longer depend on the crawl schedule switch,
 - Proxy #15 was rejected because it is assigned to an account. Its credentials were not used for a Facebook request.
 - Upstream README reports 2,817 comments on 20 posts and 93.5% weighted coverage. It also says the anonymous/authenticated runs used different days/posts. The linked `reports/ANONYMOUS_ACCESS_SOLVED_2026-07-28.md` is absent from this checkout. That benchmark has not been independently reproduced here.
 - The sample establishes that these payloads/Doc IDs worked for that public post at test time. It does not establish coverage for all film posts or every comment/reply type, nor guaranteed absence of IP restrictions.
+
+
+## Parallel proxies (2026-12-02)
+
+Setting `public_comments_proxy_ids` (cinemark-api `ProxySettings`, comma-separated proxy ids, e.g. `42,43`) runs one worker per
+proxy. The `facebook_public` Kafka loop then only forwards each anonymous comments job to the Redis queue
+`crawl_public_comments:facebook` (`dispatch.handle_request`); worker *i* (`consumer/queues.run_public_comments_worker`) claims jobs
+for the *i*-th proxy and runs the spider with `-a proxy_id=<id>`. Each worker waits while its own proxy is in cooldown / out of daily
+budget, or while Facebook search is waiting. Empty setting (or an older cinemark-api without the key) keeps the single-proxy mode on
+`public_comments_proxy_id`. Rate limits, daily caps and cooldowns stay per proxy (Redis keys `facebook:public_comments:proxy:<id>:*`).

@@ -483,3 +483,87 @@ def test_spider_passes_the_post_url_to_the_client(monkeypatch):
     )
     collect(spider)
     assert client.comments.call_args.kwargs == {"post_url": "https://fb.test/p/1"}
+
+
+# --- Nhiều proxy song song (02/12/2026) -----------------------------------------------------------------------------
+_PUBLIC_REQUEST = {
+    "platform": "facebook",
+    "type": "comments",
+    "post_id": "123",
+    "post_url": "https://www.facebook.com/x/posts/123",
+    "access_mode": "anonymous",
+    "run_id": "run-public",
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("", []), ("42, 43", [42, 43]), ("43,43,x,42;44", [43, 42, 44]), (None, [])],
+)
+def test_public_comment_proxy_ids_parse_the_setting(monkeypatch, raw, expected):
+    monkeypatch.setattr(public, "get_setting", lambda key: raw)
+    assert public.public_comment_proxy_ids() == expected
+
+
+def test_proxy_ids_fall_back_to_single_proxy_when_cinemark_api_is_older(monkeypatch):
+    monkeypatch.setattr(public, "get_setting", Mock(side_effect=public.SettingsUnavailable("missing")))
+    assert public.public_comment_proxy_ids() == []
+
+
+def test_parallel_mode_forwards_kafka_jobs_to_the_redis_queue(monkeypatch):
+    from social_crawler.consumer import dispatch, gates
+
+    pushed = []
+    monkeypatch.setattr(dispatch, "public_comment_proxy_ids", lambda: [42, 43])
+    monkeypatch.setattr(dispatch, "RedisCache", lambda: SimpleNamespace(lpush_json=lambda k, v: pushed.append((k, v))))
+    assert asyncio.run(dispatch.handle_request(dict(_PUBLIC_REQUEST))) is True
+    assert pushed == [(public.PUBLIC_COMMENTS_QUEUE_KEY, _PUBLIC_REQUEST)]
+    # Vòng Kafka không bị giữ theo một proxy nữa: từng worker tự giữ.
+    monkeypatch.setattr(gates, "public_comment_proxy_ids", lambda: [42, 43])
+    monkeypatch.setattr(gates, "queue_hold_reason", Mock(return_value="cooldown"))
+    assert gates._public_hold_reason() is None
+
+
+def test_worker_runs_its_own_proxy_and_waits_while_that_proxy_cools_down(monkeypatch):
+    from social_crawler.consumer import queues
+
+    handled = []
+
+    async def handle(request):
+        handled.append(request)
+
+    claimed = Mock(return_value=("raw", dict(_PUBLIC_REQUEST)))
+    acked = Mock()
+    monkeypatch.setattr(queues, "public_comment_proxy_ids", lambda: [42, 43])
+    monkeypatch.setattr(queues, "facebook_search_waiting", lambda: False)
+    monkeypatch.setattr(queues, "handle_request", handle)
+    monkeypatch.setattr(queues.PUBLIC_COMMENTS_QUEUE, "claim", claimed)
+    monkeypatch.setattr(queues.PUBLIC_COMMENTS_QUEUE, "ack", acked)
+    hold = {42: None, 43: "cooldown"}
+    monkeypatch.setattr(queues, "queue_hold_reason", lambda cache, proxy_id: hold[proxy_id])
+
+    assert asyncio.run(queues._run_one_public_comments(Cache(), 0)) is True
+    assert handled == [{**_PUBLIC_REQUEST, "_proxy_id": 42}]
+    acked.assert_called_once()
+    assert asyncio.run(queues._run_one_public_comments(Cache(), 1)) is False  # proxy 43 đang cooldown: không nhận job
+    assert asyncio.run(queues._run_one_public_comments(Cache(), 2)) is False  # ngoài danh sách proxy
+    assert claimed.call_count == 1
+
+
+def test_comments_job_pins_the_workers_proxy_and_job_key(monkeypatch):
+    from social_crawler.consumer.jobs import comments
+
+    cache = Cache()
+    monkeypatch.setattr(comments, "RedisCache", lambda: cache)
+    monkeypatch.setattr(comments, "stopped_for", lambda **kw: False)
+    seen = {}
+
+    async def run(args, **kwargs):
+        seen["args"] = args
+        seen["job"] = cache.get("crawl_job:facebook:public:43")
+        return 0
+
+    monkeypatch.setattr(comments, "run_subprocess", run)
+    asyncio.run(comments.run_comments_spider({**_PUBLIC_REQUEST, "_proxy_id": 43}))
+    assert seen["args"][-2:] == ["-a", "proxy_id=43"]
+    assert seen["job"]["post_id"] == "123"

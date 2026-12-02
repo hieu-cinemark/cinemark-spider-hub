@@ -20,7 +20,7 @@ from curl_cffi import requests as cffi_requests
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
-from social_crawler.db.proxy_settings import get_setting
+from social_crawler.db.proxy_settings import SettingsUnavailable, get_setting
 from social_crawler.spiders.common.comet_parse import parse_graphql_response
 from social_crawler.spiders.facebook.auth.http_refresh import public_proxy
 
@@ -216,6 +216,27 @@ def parse_page(text, kind):
             raise PublicSchemaChanged("Invalid public comment edge")
         nodes.append(edge["node"])
     return nodes, info
+
+
+# Chạy song song nhiều proxy (02/12/2026): setting `public_comments_proxy_ids` = "42,43" -> vòng Kafka chuyển job sang hàng đợi
+# Redis này, mỗi proxy một worker (consumer/queues.run_public_comments_worker). Rỗng = một proxy `public_comments_proxy_id` như cũ.
+PUBLIC_COMMENTS_QUEUE_KEY = "crawl_public_comments:facebook"
+MAX_PUBLIC_COMMENT_WORKERS = 8
+
+
+def public_comment_proxy_ids() -> list[int]:
+    """Id các proxy chạy song song cho bình luận công khai, theo thứ tự trong setting; [] = chế độ một proxy cũ (hoặc
+    cinemark-api chưa có khoá mới)."""
+    try:
+        raw = get_setting("public_comments_proxy_ids")
+    except SettingsUnavailable:
+        return []  # cinemark-api bản cũ chưa ghi khoá này: giữ chế độ một proxy
+    ids: list[int] = []
+    for part in str(raw or "").replace(";", ",").split(","):
+        part = part.strip()
+        if part.isascii() and part.isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    return ids[:MAX_PUBLIC_COMMENT_WORKERS]
 
 
 def queue_hold_reason(cache=None, proxy_id=None) -> str | None:

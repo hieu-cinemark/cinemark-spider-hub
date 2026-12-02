@@ -37,10 +37,12 @@ from social_crawler.consumer.queues import (
     drain_priority_queue,
     recover_idle_queue,
     recover_priority_queue,
+    recover_public_comments_queue,
     recover_public_pages_queue,
     recover_threads_channel_queue,
     recover_youtube_queue,
     run_one_idle_job,
+    run_public_comments_worker,
     run_public_pages_worker,
     run_threads_channel_worker,
     run_youtube_lane,
@@ -50,6 +52,7 @@ from social_crawler.consumer.queues import (
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes
 from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.spiders.facebook.auth.public_comments import MAX_PUBLIC_COMMENT_WORKERS
 
 # Một request thất bại vì pool.acquire_proxy_for_account(required=True) thấy cả pool
 # proxy của nền tảng đã cạn (xem docstring của lỗi đó - proxy của một tài khoản đã ghim
@@ -398,6 +401,10 @@ async def run() -> None:
         else:
             tasks[asyncio.create_task(_run_platform_consumer(platform, group_id), name=platform)] = platform
     if "facebook_public" in enabled:
+        await asyncio.to_thread(recover_public_comments_queue)
+        for slot in range(MAX_PUBLIC_COMMENT_WORKERS):
+            name = f"public-comments-{slot}"
+            tasks[asyncio.create_task(run_public_comments_worker(slot), name=name)] = name
         await asyncio.to_thread(recover_public_pages_queue)
         for slot in range(public_page_job.MAX_WORKERS):
             name = f"public-pages-{slot}"

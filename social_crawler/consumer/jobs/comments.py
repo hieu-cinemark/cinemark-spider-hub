@@ -61,7 +61,9 @@ async def run_comments_spider(request: dict[str, Any], *, bypass_drain: bool = F
             raise CrawlJobSkipped("public comments cancelled before start")
         run_id = request.get("run_id")
         cache = RedisCache()
-        job_key = "crawl_job:facebook:public"
+        proxy_id = request.get("_proxy_id")
+        # Nhiều proxy song song: mỗi worker một khoá job riêng, không ghi đè nhau.
+        job_key = f"crawl_job:facebook:public:{proxy_id}" if proxy_id else "crawl_job:facebook:public"
         args = [
             SCRAPY_BIN,
             "crawl",
@@ -75,6 +77,8 @@ async def run_comments_spider(request: dict[str, Any], *, bypass_drain: bool = F
             "-a",
             f"include_replies={str(request.get('include_replies', True)).lower()}",
         ]
+        if proxy_id:
+            args += ["-a", f"proxy_id={proxy_id}"]
         if run_id:
             cache.set(
                 job_key,

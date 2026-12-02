@@ -31,6 +31,11 @@ from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, search_budget
 from social_crawler.runtime.job_queue import JobQueue
 from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.spiders.facebook.auth.public_comments import (
+    PUBLIC_COMMENTS_QUEUE_KEY,
+    public_comment_proxy_ids,
+    queue_hold_reason,
+)
 
 # Làn ưu tiên (21/10/2026): danh sách Redis crawl_priority:<platform> - cinemark-api LPUSH job (vd. cào lại bài booking
 # đang theo dõi mỗi ngày); vòng lặp nền tảng xả hết làn này TRƯỚC mỗi message Kafka, nên job ưu tiên luôn chạy trước hàng
@@ -198,6 +203,52 @@ async def run_public_pages_worker(slot: int) -> None:
             )
         except Exception as exc:  # noqa: BLE001 - Redis / DB chập chờn: run() coi worker kết thúc là lỗi cả tiến trình
             logger.error("public_pages_worker_error", slot=slot, error=exc)
+            worked = False
+        if not worked:
+            await asyncio.sleep(PUBLIC_PAGES_POLL_SECONDS)
+
+
+# Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): setting public_comments_proxy_ids = "42,43" -> worker thứ i dùng proxy thứ i,
+# chạy song song. Vòng Kafka facebook_public chỉ chuyển job vào hàng đợi này (dispatch.handle_request). Worker chờ khi proxy của
+# nó đang cooldown / hết hạn mức ngày, hoặc khi tìm kiếm Facebook đang chờ (như cổng của chế độ một proxy).
+PUBLIC_COMMENTS_QUEUE = JobQueue(PUBLIC_COMMENTS_QUEUE_KEY)
+
+
+def recover_public_comments_queue() -> None:
+    moved = PUBLIC_COMMENTS_QUEUE.recover(RedisCache())
+    if moved:
+        logger.warning("public_comments_requests_recovered", count=moved)
+
+
+async def _run_one_public_comments(cache: RedisCache, slot: int) -> bool:
+    proxy_ids = await asyncio.to_thread(public_comment_proxy_ids)
+    if slot >= len(proxy_ids):
+        return False
+    proxy_id = proxy_ids[slot]
+    if await asyncio.to_thread(queue_hold_reason, cache, proxy_id) or await asyncio.to_thread(facebook_search_waiting):
+        return False
+    raw, request = await asyncio.to_thread(PUBLIC_COMMENTS_QUEUE.claim, cache)
+    if raw is None:
+        return False
+    try:
+        if isinstance(request, dict):
+            await handle_request({**request, "_proxy_id": proxy_id})
+        else:
+            logger.warning("public_comments_request_rejected", request=request)
+    except Exception as exc:  # noqa: BLE001 - một bài lỗi không được chặn worker; job đã được báo lỗi trong handle_request
+        logger.error("public_comments_request_error", slot=slot, proxy_id=proxy_id, error=exc)
+    await asyncio.to_thread(PUBLIC_COMMENTS_QUEUE.ack, cache, raw)
+    return True
+
+
+async def run_public_comments_worker(slot: int) -> None:
+    cache = RedisCache()
+    logger.info("public_comments_worker_started", slot=slot)
+    while True:
+        try:
+            worked = await _run_one_public_comments(cache, slot)
+        except Exception as exc:  # noqa: BLE001 - Redis / DB chập chờn: run() coi worker kết thúc là lỗi cả tiến trình
+            logger.error("public_comments_worker_error", slot=slot, error=exc)
             worked = False
         if not worked:
             await asyncio.sleep(PUBLIC_PAGES_POLL_SECONDS)

@@ -18,6 +18,11 @@ from social_crawler.consumer.jobs.threads_channel import run_threads_channel
 from social_crawler.consumer.jobs.youtube import run_youtube_channel, run_youtube_comments, run_youtube_search
 from social_crawler.consumer.process import cancel_requested, published_before_stop
 from social_crawler.runtime.task_queue import finish_task, is_platform_draining, start_task
+from social_crawler.spiders.facebook.auth.public_comments import (
+    PUBLIC_COMMENTS_QUEUE_KEY,
+    public_comment_proxy_ids,
+    public_mode,
+)
 
 # Job đã chạy xong theo run_id (31/10/2026): Kafka giao lại một message khi nhóm consumer chia lại partition giữa lúc
 # job đang chạy (làn Facebook rảnh rút khỏi nhóm - consumer/gates.yield_partitions_while_no_account) - vị trí đọc bị đặt
@@ -65,6 +70,12 @@ async def handle_request(request: dict[str, Any]) -> bool:
     if platform == "youtube" and "_lane" not in request:
         queue = youtube_job.COMMENTS_QUEUE_KEY if kind == "comments" else youtube_job.SEARCH_QUEUE_KEY
         RedisCache().lpush_json(queue, request)
+        return True
+
+    # Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): như YouTube - chuyển sang hàng đợi Redis, mỗi proxy một worker
+    # (consumer/queues.run_public_comments_worker) gọi lại hàm này với "_proxy_id" đã gắn.
+    if public_mode(request) and "_proxy_id" not in request and public_comment_proxy_ids():
+        RedisCache().lpush_json(PUBLIC_COMMENTS_QUEUE_KEY, request)
         return True
 
     # Một lần Dừng chính xác theo từng job (POST /<platform>/jobs/{run_id}/stop của
