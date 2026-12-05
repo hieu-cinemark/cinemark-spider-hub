@@ -11,6 +11,9 @@ mới. Video mới mới gọi API player (ngày đăng chính xác, like, view,
 Transcript (16/11/2026, công tắc youtube_transcripts): video mới lấy thêm phụ đề (spiders/youtube/transcript/), mỗi video một
 lần, gửi kèm trong trường "transcript" - cinemark-api lưu vào bảng post_transcripts và dùng khi lọc liên quan.
 
+Rác (05/12/2026): tìm kiếm chữ gặp YOUTUBE_MAX_CONSECUTIVE_JUNK video liên tiếp không nhắc từ khoá/tên phim thì dừng bộ lọc đó;
+video rác không gửi lên Kafka. Hashtag không áp dụng luật này.
+
 Proxy: YOUTUBE_PROXY_URL (để trống = IP máy). Bài gửi lên raw_posts với platform="youtube"; bình luận lên raw_comments.
 """
 
@@ -34,6 +37,7 @@ from social_crawler.runtime.job_queue import JobQueue
 from social_crawler.runtime.lanes import worker_lane
 from social_crawler.runtime.pool import build_proxy_url
 from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.spiders.common.keyword_filter import OffTopicGuard
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.youtube.channel.channel import get_channel_videos
 from social_crawler.spiders.youtube.client import resolve_channel_id_from_handle
@@ -54,6 +58,9 @@ SEARCH_MODES = [
     if m.strip()
 ]
 SEEN_ONLY_PAGES = int(os.getenv("YOUTUBE_SEEN_ONLY_PAGES", "5"))
+# Tìm kiếm chữ của YouTube hay có rác ở cuối (karaoke, nhạc trùng tên phim): một bộ lọc gặp chừng này video LIÊN TIẾP không
+# nhắc từ khoá/tên phim thì dừng bộ lọc đó (mỗi bộ lọc đếm riêng); video rác không gửi lên Kafka. 0 = tắt luật.
+YOUTUBE_MAX_CONSECUTIVE_JUNK = int(os.getenv("YOUTUBE_MAX_CONSECUTIVE_JUNK", "10"))
 META_CONCURRENCY = max(1, int(os.getenv("YOUTUBE_META_CONCURRENCY", "6")))
 COMMENTS_MAX = int(os.getenv("YOUTUBE_COMMENTS_MAX", "1000"))
 CHANNEL_MAX_VIDEOS = int(os.getenv("YOUTUBE_CHANNEL_MAX_VIDEOS", "200"))
@@ -291,6 +298,34 @@ async def _publish_videos(
     return sent
 
 
+class ConsecutiveJunk:
+    """Đếm video rác liên tiếp của MỘT nguồn tìm kiếm chữ. Rác = tiêu đề + đoạn mô tả không chứa từ khoá hay tên phim (đúng
+    logic OffTopicGuard của Facebook/Threads, so khớp như keyword_match của ingest). Gặp video hợp lệ thì đếm lại từ 0."""
+
+    def __init__(
+        self, keyword: str, match_terms: str | list[str] | None, limit: int = YOUTUBE_MAX_CONSECUTIVE_JUNK
+    ) -> None:
+        self.guard = OffTopicGuard(keyword, match_terms)
+        self.limit = limit
+        self.streak = 0
+        self.tripped = False
+
+    def filter(self, videos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Giữ video hợp lệ theo thứ tự trang; tới video rác thứ `limit` liên tiếp thì dừng (bỏ phần còn lại của trang)."""
+        kept: list[dict[str, Any]] = []
+        for video in videos:
+            text = f"{video.get('title') or ''}\n{video.get('description_snippet') or ''}"
+            if self.guard.keep(text):
+                self.streak = 0
+                kept.append(video)
+                continue
+            self.streak += 1
+            if self.limit and self.streak >= self.limit:
+                self.tripped = True
+                break
+        return kept
+
+
 def _stopped(run_id: str | None) -> bool:
     return is_platform_draining("youtube") or cancel_requested(run_id=run_id)
 
@@ -322,6 +357,7 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
         raise CrawlJobFailed("youtube search request missing keyword")
     keyword_id = request.get("keyword_id")
     run_id = request.get("run_id")
+    match_terms = request.get("match_terms")
     max_pages = int(request.get("max_pages") or get_setting("youtube_search_pages"))
     cache = RedisCache()
     job_key = crawl_job_key("youtube")
@@ -339,17 +375,26 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
     async def run_source(name: str) -> None:
         async with sem:
             pages = new = found = seen_only = 0
+            # Hashtag không lọc rác (trang hashtag đã là video của hashtag, tiêu đề không nhất thiết chứa "#...").
+            junk = None if keyword.startswith("#") else ConsecutiveJunk(keyword, match_terms)
             try:
                 async for page, videos in sources[name]():
                     pages = page
                     found += len(videos)
+                    if junk:
+                        videos = junk.filter(videos)
                     sent = await _publish_videos(cache, kafka, videos, keyword_id, search_mode=name)
                     new += sent
                     seen_only = 0 if sent else seen_only + 1
+                    if junk and junk.tripped:
+                        logger.info("youtube_junk_stop", keyword=keyword, mode=name, page=page, limit=junk.limit)
+                        break
                     if (SEEN_ONLY_PAGES and seen_only >= SEEN_ONLY_PAGES) or _stopped(run_id):
                         break
             finally:
                 stats[name] = {"pages": pages, "found": found, "new": new}
+                if junk:
+                    stats[name]["junk"] = junk.guard.dropped
 
     try:
         results = await asyncio.gather(*(run_source(name) for name in sources), return_exceptions=True)

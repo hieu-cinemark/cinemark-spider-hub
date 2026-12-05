@@ -460,6 +460,7 @@ MESSAGES: dict[str, str] = {
     "youtube_comment_token_missing": "YouTube: không có token bình luận (có thể đã tắt bình luận)",
     "youtube_comments_done": "YouTube: xong bình luận một video",
     "youtube_home_read_failed": "YouTube: đọc trang chủ lỗi, dùng khoá dự phòng",
+    "youtube_junk_stop": "YouTube: dừng bộ lọc tìm kiếm vì gặp liên tiếp video rác",
     "youtube_lane_blocked": "YouTube: làn bị chặn",
     "youtube_lane_error": "YouTube: lỗi ở làn",
     "youtube_lane_started": "YouTube: làn đã chạy",
