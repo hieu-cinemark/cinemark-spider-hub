@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import META_PLATFORMS
 from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE, SEARCH_PAUSED_EXIT_CODE
 from social_crawler.core.logger import get_logger
 from social_crawler.runtime import pool
@@ -134,7 +135,7 @@ COMMENTS_SPIDER_BY_PLATFORM = {
 # synthetic cho mỗi lượt crawl (xem docstring module của
 # spiders/tiktok/features/comments/comments.py - không dùng trình duyệt từ 2026-09-18),
 # nên cũng không có trong tập này.
-COMMENTS_PLATFORMS_NEEDING_CACHE = {"facebook", "threads"}
+COMMENTS_PLATFORMS_NEEDING_CACHE = META_PLATFORMS
 
 
 # Mọi nền tảng có cache token bootstrap bằng trình duyệt riêng (xem constants/facebook.py

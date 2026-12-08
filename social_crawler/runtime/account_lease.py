@@ -33,12 +33,12 @@ from typing import Any
 import redis
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import META_PLATFORMS as PLATFORMS
 from social_crawler.core.logger import get_logger
 from social_crawler.runtime import pool
 
 logger = get_logger(__name__)
 
-PLATFORMS = {"facebook", "threads"}
 LEASE_TTL_SECONDS = 180
 RENEW_EVERY_SECONDS = 60
 _KEY_TMPL = "account_lease:{platform}:{account}"

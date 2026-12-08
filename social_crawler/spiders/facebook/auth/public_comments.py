@@ -19,12 +19,12 @@ import requests
 from curl_cffi import requests as cffi_requests
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants.facebook import GRAPHQL_URL
 from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
 from social_crawler.db.proxy_settings import SettingsUnavailable, get_setting
 from social_crawler.spiders.common.comet_parse import parse_graphql_response
 from social_crawler.spiders.facebook.auth.http_refresh import public_proxy
 
-GRAPHQL_URL = "https://www.facebook.com/api/graphql/"
 OPERATIONS = {"comments": "CommentsListComponentsPaginationQuery", "replies": "Depth1CommentsListPaginationQuery"}
 DEFAULT_DOC_IDS = {"comments": "27806180149070312", "replies": "27888228590762910"}
 PROVIDERS = {

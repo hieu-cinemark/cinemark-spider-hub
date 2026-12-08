@@ -14,4 +14,5 @@ Script một lần / chẩn đoán, không chạy tự động. Chạy từ gố
 | `open_account_browser.py` | Mở Chrome thật cho từng tài khoản qua đúng proxy đã gán để người vận hành đăng nhập/cập nhật phiên. |
 | `preflight_browser.py` | Kiểm tra môi trường đăng nhập mà không chạm tài khoản hay Facebook: mở đúng trình duyệt mà mọi đường xác thực dùng (patchright, BROWSER_CHROMIUM_CHANNEL) trên about:blank, so phiên bản thật với hồ sơ dấu vân tay, và thử Redis. |
 | `probe_fb_logged_out.py` | Test tải cho job post_metrics (cập nhật like/comment/share bài Facebook KHÔNG đăng nhập): gọi lại link bài đã biết bằng đúng code của job (spiders/facebook/features/post_metrics), qua một proxy trong platform_proxies, để tìm ... |
+| `probe_tls_fingerprint.py` | So vân tay TLS/HTTP2 qua proxy tới `tls.peet.ws` giữa hai máy (Mac / VPS) bằng profile Chrome 152, chỉ đọc. |
 | `run_facebook_local.sh` | Chạy consumer Facebook trên Mac (xem docs/facebook-local.md). |

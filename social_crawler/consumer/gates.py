@@ -14,6 +14,7 @@ from aiokafka import AIOKafkaConsumer
 
 from social_crawler.clients.kafka import CRAWL_REQUESTS_TOPIC
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import META_PLATFORMS
 from social_crawler.constants.facebook import ACTIVE_ACCOUNT_REDIS_KEY as FACEBOOK_ACTIVE_ACCOUNT_KEY
 from social_crawler.constants.threads import ACTIVE_ACCOUNT_REDIS_KEY as THREADS_ACTIVE_ACCOUNT_KEY
 from social_crawler.consumer.common import (
@@ -47,7 +48,7 @@ def quiet_hours() -> str:
     return str(get_setting("meta_quiet_hours") or "").strip()
 
 
-QUIET_PLATFORMS = {"facebook", "threads"}
+QUIET_PLATFORMS = META_PLATFORMS
 _VN = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
@@ -135,7 +136,7 @@ async def poll_paused(consumer: AIOKafkaConsumer, timeout_ms: int) -> None:
 
 def hour_capped_account(platform: str) -> str | None:
     """Tài khoản active (không chạy theo làn) nếu nó đã chạm trần request của giờ hiện tại (services/search_budget.py)."""
-    if platform not in ("facebook", "threads"):
+    if platform not in META_PLATFORMS:
         return None
     cache = RedisCache()
     account = cache.get(FACEBOOK_ACTIVE_ACCOUNT_KEY if platform == "facebook" else THREADS_ACTIVE_ACCOUNT_KEY)

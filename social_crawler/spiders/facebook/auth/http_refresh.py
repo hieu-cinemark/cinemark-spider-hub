@@ -166,6 +166,7 @@ def operations_in_script(text: str) -> dict[str, str]:
 def public_proxy(proxy_id: int | None = None):
     if proxy_id is None:
         proxy_id = int(get_setting("fb_public_discovery_proxy_id"))
+    from social_crawler.constants import META_PLATFORMS
     from social_crawler.db import d1_pool
     from social_crawler.runtime.pool import build_proxy_url
 
@@ -173,7 +174,7 @@ def public_proxy(proxy_id: int | None = None):
     if not row:
         raise RuntimeError("Public discovery proxy is missing or disabled")
     # Không bao giờ mượn đường ra của tài khoản Meta: proxy facebook/threads, hay dòng khác trỏ cùng cổng với chúng.
-    if row.get("platform") in ("facebook", "threads") or meta:
+    if row.get("platform") in META_PLATFORMS or meta:
         raise RuntimeError("Public discovery proxy is used by Meta accounts")
     return build_proxy_url({"url": row["proxy_url"], "username": row.get("username"), "password": row.get("password")})
 

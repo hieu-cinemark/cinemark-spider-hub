@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import ALL_PLATFORMS
 from social_crawler.consumer.common import (
     CRAWL_JOB_CANCEL_KEY_TMPL,
     SCRAPY_BIN,
@@ -237,7 +238,7 @@ async def run_spider(request: dict[str, Any]) -> None:
         logger.warning("crawl_request_missing_keyword", request=request)
         raise CrawlJobFailed("crawl request missing keyword")
 
-    if platform not in ("facebook", "threads", "tiktok"):
+    if platform not in ALL_PLATFORMS:
         logger.warning("unsupported_platform", platform=platform, request=request)
         raise CrawlJobFailed(f"unsupported platform {platform}")
 

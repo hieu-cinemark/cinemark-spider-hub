@@ -30,6 +30,7 @@ import redis
 from curl_cffi import requests as curl_requests
 
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import META_PLATFORMS
 from social_crawler.core.logger import get_logger
 from social_crawler.db.accounts import Account, claim_account, has_enabled_accounts, record_account_outcome
 from social_crawler.db.proxies import (
@@ -151,10 +152,6 @@ def release_proxy(proxy: ProxyRow, *, success: bool, keep_lease: bool = False) -
     record_proxy_outcome(proxy["platform"], proxy["url"], success=success)
     if not keep_lease:
         proxy_lease.release(proxy)
-
-
-# Facebook/Threads: không bao giờ chạy tài khoản không qua proxy (lộ IP máy chủ), kể cả khi nền tảng chưa có proxy nào.
-META_PLATFORMS = {"facebook", "threads"}
 
 
 def acquire_proxy_for_account(platform: str, account_key: str | None, *, required: bool = False) -> ProxyRow | None:

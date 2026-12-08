@@ -77,16 +77,16 @@ EXTENSIONS = {
 # Đặt các setting có giá trị mặc định đã lỗi thời sang giá trị dùng được về sau
 FEED_EXPORT_ENCODING = "utf-8"
 
-# Output khi test local: mọi lần chạy `scrapy crawl <name>` ghi các item đã crawl ra
-# output/<spider_name>_<timestamp>.json mà không cần -o.
-FEEDS = {
-    "output/%(name)s_%(time)s.json": {
-        "format": "json",
-        "encoding": "utf-8",
-        "indent": 2,
-        "overwrite": False,
-    },
-}
+# Output khi test local: chỉ ghi item ra `output/<spider_name>_<timestamp>.json` khi bật SCRAPY_WRITE_LOCAL_OUTPUT=1.
+if os.getenv("SCRAPY_WRITE_LOCAL_OUTPUT") == "1":
+    FEEDS = {
+        "output/%(name)s_%(time)s.json": {
+            "format": "json",
+            "encoding": "utf-8",
+            "indent": 2,
+            "overwrite": False,
+        },
+    }
 
 """
 Proxy and account credentials used to live here as env vars

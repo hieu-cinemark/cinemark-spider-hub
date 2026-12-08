@@ -29,6 +29,7 @@ from curl_cffi import requests as curl_requests
 
 from social_crawler.clients import proxy_provider
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants import ALL_PLATFORMS as PLATFORMS
 from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
 from social_crawler.core.logger import get_logger
 from social_crawler.db import proxies
@@ -36,8 +37,6 @@ from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime.pool import build_proxy_url
 
 logger = get_logger(__name__)
-
-PLATFORMS = ("facebook", "threads", "tiktok")
 
 # URL ping/timeout/ngưỡng cảnh báo/TTL chuỗi lỗi là các giá trị health_check_* trong
 # proxy_settings của dashboard (mặc định bên dưới phản ánh các hằng ban đầu).

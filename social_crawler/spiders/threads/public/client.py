@@ -18,8 +18,9 @@ from typing import Any
 
 from curl_cffi import requests as cffi_requests
 
+from social_crawler.constants.threads import GRAPHQL_URL
+
 SITE = "https://www.threads.com"
-GRAPHQL_URL = SITE + "/graphql/query"
 APP_ID = "238260118697367"
 ASBD_ID = "359341"
 TIMEOUT_SECONDS = 30
