@@ -8,7 +8,9 @@ STORED = "c_user=61596549849541; xs=old:1; datr=D1; useragent=TW96aWxsYS81LjA="
 
 
 def test_build_header_updates_values_keeps_user_agent_and_adds_new_cookies():
-    header = cookie_db_sync.build_header(STORED, {"c_user": "61596549849541", "xs": "new:2", "datr": "D1", "wd": "1280x720"})
+    header = cookie_db_sync.build_header(
+        STORED, {"c_user": "61596549849541", "xs": "new:2", "datr": "D1", "wd": "1280x720"}
+    )
     assert header == "c_user=61596549849541; xs=new:2; datr=D1; useragent=TW96aWxsYS81LjA=; wd=1280x720"
 
 
@@ -38,10 +40,14 @@ def _patch(monkeypatch, row_cookie=STORED, writes=None):
     writes = [] if writes is None else writes
     monkeypatch.setattr(cookie_db_sync.db_accounts, "get_account_pk", lambda platform, key: 7)
     monkeypatch.setattr(
-        cookie_db_sync.db_accounts, "get_account_by_key", lambda platform, key: {"id": "61596549849541", "cookie": row_cookie}
+        cookie_db_sync.db_accounts,
+        "get_account_by_key",
+        lambda platform, key: {"id": "61596549849541", "cookie": row_cookie},
     )
     monkeypatch.setattr(
-        cookie_db_sync.db_accounts, "update_account_cookie", lambda platform, pk, cookie: writes.append((pk, cookie)) or True
+        cookie_db_sync.db_accounts,
+        "update_account_cookie",
+        lambda platform, pk, cookie: writes.append((pk, cookie)) or True,
     )
     return writes
 
@@ -55,7 +61,12 @@ def test_sync_writes_once_then_waits_for_the_interval(monkeypatch):
     # Cùng nội dung: không ghi lại. Nội dung đổi nhưng chưa tới hạn: chờ.
     assert cookie_db_sync.sync(cache, "acc@x.com", first, now=1001.0) is False
     assert cookie_db_sync.sync(cache, "acc@x.com", {**first, "xs": "new:3"}, now=1100.0) is False
-    assert cookie_db_sync.sync(cache, "acc@x.com", {**first, "xs": "new:3"}, now=1000.0 + cookie_db_sync.SYNC_INTERVAL_SECONDS + 1) is True
+    assert (
+        cookie_db_sync.sync(
+            cache, "acc@x.com", {**first, "xs": "new:3"}, now=1000.0 + cookie_db_sync.SYNC_INTERVAL_SECONDS + 1
+        )
+        is True
+    )
     assert len(writes) == 2
 
 

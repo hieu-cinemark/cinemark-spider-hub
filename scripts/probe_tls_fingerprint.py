@@ -49,7 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     """Gửi một request dò qua proxy của cổng đã chọn, rút gọn vân tay nhận được kèm thông tin máy, rồi ghi ra file JSON."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--proxy-port", type=int, required=True)
-    parser.add_argument("--target", default="chrome152_macos", help="profile curl_cffi (mặc định: như spider với UA Mac)")
+    parser.add_argument(
+        "--target", default="chrome152_macos", help="profile curl_cffi (mặc định: như spider với UA Mac)"
+    )
     parser.add_argument("--out", help="file kết quả (mặc định output/tls_probe_<tên máy>.json)")
     args = parser.parse_args(argv)
 
