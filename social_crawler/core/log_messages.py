@@ -12,9 +12,9 @@ Quy ước (giữ chung với cinemark-api, app/core/log_messages.py):
 from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
-    # --- hệ thống ---
+    # hệ thống
     "json_decode_skipped": "Bỏ qua một bản ghi JSON hỏng",
-    # --- tài khoản ---
+    # tài khoản
     "account_acquired": "Đã nhận tài khoản cho job",
     "account_checkpoint_suspected": "Nghi tài khoản bị checkpoint (chưa tắt được)",
     "account_checkpointed": "Tài khoản bị checkpoint",
@@ -38,7 +38,7 @@ MESSAGES: dict[str, str] = {
     "accounts_in_warmup": "Có tài khoản đang trong giai đoạn nuôi",
     "active_account_disabled_rebootstrapping": "Tài khoản đang dùng bị tắt, khởi tạo lại phiên",
     "active_account_session_dead_falling_back": "Phiên tài khoản đang dùng đã chết, chuyển sang tài khoản khác",
-    # --- AI ---
+    # AI
     "adaptive_interval_adjusted": "Đã điều chỉnh nhịp gửi request",
     "ai_call_failed": "Gọi AI thất bại",
     "ai_call_finished": "Gọi AI xong",
@@ -49,13 +49,13 @@ MESSAGES: dict[str, str] = {
     "ai_selector_fallback_used": "Đã dùng bộ chọn dự phòng do AI gợi ý",
     "ai_selector_suggestion_failed": "AI không gợi ý được bộ chọn",
     "ai_settings_load_failed": "Không đọc được cài đặt AI",
-    # --- BFS hashtag ---
+    # BFS hashtag
     "bfs_hashtag_name_match": "Hashtag liên quan khớp tên phim",
     "bfs_hashtag_rejected_generic": "Bỏ hashtag quá chung chung",
     "bfs_max_depth_reached": "Đã tới độ sâu tối đa khi lan theo hashtag",
     "bfs_no_new_hashtags": "Không có hashtag mới để lan tiếp",
     "bfs_request_skipped_drain": "Bỏ qua lan hashtag vì đang xả hàng đợi",
-    # --- chặn / trình duyệt ---
+    # chặn / trình duyệt
     "blocked": "Bị nền tảng chặn",
     "blocked_retrying_with_different_account": "Bị chặn, thử lại bằng tài khoản khác",
     "browser_open_for_manual_inspection": "Đã mở trình duyệt để kiểm tra tay",
@@ -63,7 +63,7 @@ MESSAGES: dict[str, str] = {
     "launching_browser": "Đang mở trình duyệt",
     "manual_login_required": "Cần đăng nhập tay",
     "saved_session_after_manual_inspection": "Đã lưu phiên sau khi kiểm tra tay",
-    # --- video kênh / bình luận ---
+    # video kênh / bình luận
     "channel_videos_cancelled_before_start": "Huỷ cào video kênh trước khi bắt đầu",
     "channel_videos_finished": "Cào video kênh xong",
     "channel_videos_missing_username": "Thiếu tên kênh để cào video",
@@ -79,13 +79,13 @@ MESSAGES: dict[str, str] = {
     "comments_pagination_scrape_failed": "Không lấy được thông tin phân trang bình luận",
     "comments_query_wrong_target": "Query bình luận trỏ sai đối tượng",
     "comments_request_missing_fields": "Lệnh cào bình luận thiếu trường bắt buộc",
-    # --- cookie ---
+    # cookie
     "cookie_import_missing_datr": "Cookie nhập vào thiếu datr",
     "cookie_import_missing_fields": "Cookie nhập vào thiếu trường bắt buộc",
     "cookie_import_refresh_deferred_warmup": "Hoãn làm mới cookie vì tài khoản đang nuôi",
     "cookie_user_agent_upgraded": "Đã nâng User-Agent theo cookie",
     "custom_user_agent_ignored": "Bỏ qua User-Agent tuỳ chỉnh",
-    # --- consumer / job ---
+    # consumer / job
     "crawl_consumer_platforms": "Các nền tảng consumer này phục vụ",
     "crawl_finished": "Lượt cào xong",
     "crawl_job_cancel_requested": "Có yêu cầu huỷ job cào",
@@ -103,7 +103,7 @@ MESSAGES: dict[str, str] = {
     "crawl_request_started": "Bắt đầu xử lý lệnh cào",
     "crawl_run_done_mark_failed": "Không đánh dấu được lượt cào đã xong",
     "crawl_subprocess_force_killed": "Tiến trình con bị buộc dừng",
-    # --- DB ---
+    # DB
     "db_accounts_created_since_failed": "DB: lỗi đọc tài khoản tạo gần đây",
     "db_claim_account_failed": "DB: lỗi nhận tài khoản",
     "db_claim_proxy_failed": "DB: lỗi nhận proxy",
@@ -132,13 +132,13 @@ MESSAGES: dict[str, str] = {
     "db_session_setup_blocked_failed": "DB: lỗi ghi trạng thái khởi tạo phiên bị chặn",
     "db_update_account_cookie_failed": "DB: lỗi cập nhật cookie tài khoản",
     "db_update_tiktok_identity_failed": "DB: lỗi cập nhật danh tính TikTok",
-    # --- cào sâu / lỗi dồn ---
+    # cào sâu / lỗi dồn
     "deep_job_planned": "Đã lên kế hoạch job cào sâu",
     "deep_keyword_exhausted": "Từ khoá đã cào sâu hết",
     "discarding_invalid_stored_state": "Bỏ trạng thái phiên lưu không hợp lệ",
     "error_burst_detected": "Phát hiện lỗi dồn dập",
     "error_burst_tracking_failed": "Không theo dõi được lỗi dồn dập",
-    # --- Facebook ---
+    # Facebook
     "facebook_browser_direct_no_proxy": "Facebook: mở trình duyệt trực tiếp, không proxy",
     "facebook_consent_page_not_passed": "Facebook: chưa vượt được trang đồng ý",
     "facebook_consent_page_seen": "Facebook: gặp trang đồng ý",
@@ -219,7 +219,7 @@ MESSAGES: dict[str, str] = {
     "saved_token_cache": "Đã lưu token vào cache",
     "tiktok_identity_refresh_not_saved": "Làm mới danh tính TikTok nhưng chưa lưu được",
     "tiktok_identity_refreshed": "Đã làm mới danh tính TikTok",
-    # --- nuôi tài khoản ---
+    # nuôi tài khoản
     "nurture_checkpoint": "Nuôi: tài khoản bị checkpoint",
     "nurture_cookie_refused": "Nuôi: cookie bị từ chối",
     "nurture_discarding_invalid_state": "Nuôi: bỏ trạng thái phiên không hợp lệ",
@@ -256,7 +256,7 @@ MESSAGES: dict[str, str] = {
     "nurture_ui_changed_repeat": "Nuôi: giao diện đổi, báo lặp lại",
     "nurture_unsupported_platform": "Nuôi: nền tảng chưa hỗ trợ",
     "nurture_visited_post": "Nuôi: đã xem một bài",
-    # --- page ---
+    # page
     "page_crawled": "Đã cào xong một page",
     "platform_consumer_cancelled": "Consumer nền tảng bị huỷ",
     "platform_consumer_interrupted": "Consumer nền tảng bị ngắt",
@@ -276,7 +276,7 @@ MESSAGES: dict[str, str] = {
     "priority_request_requeued": "Job ưu tiên được xếp lại hàng",
     "priority_request_started": "Bắt đầu job ưu tiên",
     "priority_requests_recovered": "Đã khôi phục các job ưu tiên",
-    # --- proxy ---
+    # proxy
     "proxy_acquired": "Đã nhận proxy",
     "proxy_all_busy": "Mọi proxy đang bận",
     "proxy_candidates_failed": "Không dựng được danh sách proxy ứng viên",
@@ -306,7 +306,7 @@ MESSAGES: dict[str, str] = {
     "proxy_rotated_after_network_error": "Đã xoay proxy sau lỗi mạng",
     "proxy_settings_empty": "Dòng cấu hình proxy_settings đang trống (cinemark-api chưa ghi)",
     "proxy_settings_load_failed": "Không đọc được cấu hình proxy_settings",
-    # --- bình luận / page công khai ---
+    # bình luận / page công khai
     "public_comments_finished": "Bình luận công khai: xong",
     "public_comments_page": "Bình luận công khai: một trang",
     "public_comments_page_limit_reached": "Bình luận công khai: chạm giới hạn số trang",
@@ -382,7 +382,7 @@ MESSAGES: dict[str, str] = {
     "task_started": "Job bắt đầu",
     "task_tracking_skipped": "Bỏ qua theo dõi job",
     "telegram_send_failed": "Gửi Telegram thất bại",
-    # --- Threads ---
+    # Threads
     "threads_all_accounts_dead": "Threads: mọi tài khoản đều chết",
     "threads_channel_done": "Kênh Threads: xong",
     "threads_channel_exit_blocked": "Kênh Threads: lối thoát bị chặn",
@@ -403,7 +403,7 @@ MESSAGES: dict[str, str] = {
     "threads_session_missing_refreshing_first": "Threads: chưa có phiên, làm mới trước",
     "threads_session_refresh_before_crawl_failed": "Threads: làm mới phiên trước khi cào thất bại",
     "throttling": "Đang giãn nhịp",
-    # --- TikTok ---
+    # TikTok
     "tiktok_account_disabled_repeated_block": "TikTok: tài khoản bị tắt vì bị chặn nhiều lần",
     "tiktok_account_unusable": "TikTok: tài khoản không dùng được",
     "tiktok_all_accounts_cooling": "TikTok: mọi tài khoản đang nghỉ",
@@ -447,7 +447,7 @@ MESSAGES: dict[str, str] = {
     "unsupported_profiles_platform": "Nền tảng chưa hỗ trợ lấy hồ sơ",
     "unsupported_refresh_token_platform": "Nền tảng chưa hỗ trợ làm mới token",
     "videos_tab_pass": "Đã qua lượt đọc tab Video",
-    # --- YouTube ---
+    # YouTube
     "youtube_api_http_error": "YouTube: API trả lỗi HTTP",
     "youtube_api_key_failed": "YouTube: lấy API key thất bại",
     "youtube_channel_done": "YouTube: xong một kênh",
@@ -480,7 +480,6 @@ MESSAGES: dict[str, str] = {
     "youtube_transcripts_paused": "YouTube: tạm dừng lấy transcript",
     "youtube_watch_page_http_error": "YouTube: trang xem video trả lỗi HTTP",
 }
-
 
 def describe(event: str) -> str:
     """Câu tiếng Việt của một sự kiện; chưa có trong danh mục thì giữ mã (test bắt thiếu trước khi tới đây)."""

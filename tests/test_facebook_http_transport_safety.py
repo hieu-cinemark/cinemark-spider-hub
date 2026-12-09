@@ -29,7 +29,6 @@ from social_crawler.spiders.facebook.auth.graphql_client import FacebookGraphQLC
 UA_152 = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
 V8_STOPS = [JSTimeoutException(), JSOOMException()]
 
-
 class Handler(http.server.BaseHTTPRequestHandler):
     seen: ClassVar[list] = []
 
@@ -50,7 +49,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"ok")
 
-
 @pytest.fixture(scope="module")
 def server():
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -59,7 +57,6 @@ def server():
     yield f"http://127.0.0.1:{httpd.server_address[1]}"
     httpd.shutdown()
 
-
 def wire_session(server=None, finished=None):
     # www.facebook.com trỏ về server local: không có gì ra mạng, nhưng cookie đi đúng domain như thật.
     options = {CurlOpt.RESOLVE: [f"www.facebook.com:{server.rsplit(':', 1)[1]}:127.0.0.1"]} if server else {}
@@ -67,10 +64,8 @@ def wire_session(server=None, finished=None):
     session.headers.update({"user-agent": UA_152})
     return PacedSession(session, finished or Mock())
 
-
 def fb_url(server, path):
     return f"http://www.facebook.com:{server.rsplit(':', 1)[1]}{path}"
-
 
 def sent_cookies():
     headers = Handler.seen[-1].get_all("Cookie") or []
@@ -78,7 +73,6 @@ def sent_cookies():
     pairs = [part.split("=") for part in headers[0].split("; ")] if headers else []
     assert len({name for name, _ in pairs}) == len(pairs)
     return dict(pairs)
-
 
 def test_wire_sends_each_cookie_once_and_the_newest_value_wins(server):
     Handler.seen.clear()
@@ -89,7 +83,6 @@ def test_wire_sends_each_cookie_once_and_the_newest_value_wins(server):
     session.get(fb_url(server, "/plain"), cookies=cached, timeout=5)
     assert sent_cookies() == {"c_user": "123", "fr": "new"}
 
-
 @pytest.mark.parametrize("path", ["/delete-xs", "/delete-xs-expired"])
 def test_wire_cookie_deleted_by_the_server_is_not_sent_again(server, path):
     Handler.seen.clear()
@@ -99,7 +92,6 @@ def test_wire_cookie_deleted_by_the_server_is_not_sent_again(server, path):
     session.get(fb_url(server, "/plain"), cookies=cached, timeout=5)
     assert sent_cookies() == {"c_user": "123"}
     assert session.removed_cookies() == {"xs"}
-
 
 def test_deleted_cookie_does_not_survive_in_the_saved_session(server):
     session = wire_session(server)
@@ -115,7 +107,6 @@ def test_deleted_cookie_does_not_survive_in_the_saved_session(server):
     assert "xs" not in client._cache["cookies"]
     assert not [c for state in saved.values() for c in state.get("cookies", []) if c["name"] == "xs"]
 
-
 def test_wire_hints_match_the_user_agent_version(server):
     Handler.seen.clear()
     wire_session().get(f"{server}/plain", timeout=5)
@@ -125,7 +116,6 @@ def test_wire_hints_match_the_user_agent_version(server):
     assert headers["sec-ch-ua-platform"] == '"macOS"'
     assert headers["sec-fetch-mode"] == "navigate"
 
-
 def test_wire_sends_the_login_browser_brands_for_chrome_152(server):
     Handler.seen.clear()
     session = cr.Session(impersonate="chrome152_macos", default_headers=True, trust_env=False)
@@ -133,10 +123,8 @@ def test_wire_sends_the_login_browser_brands_for_chrome_152(server):
     session.get(f"{server}/plain", timeout=5)
     assert Handler.seen[-1].get_all("sec-ch-ua") == ['"Not?A_Brand";v="24", "Chromium";v="152"']
 
-
 def test_other_targets_keep_their_own_brands():
     assert sdk_fallback.session_headers({"target": "chrome151_macos", "user_agent": "UA"}) == {"user-agent": "UA"}
-
 
 def test_wire_bundle_request_is_not_a_navigation(server):
     Handler.seen.clear()
@@ -144,7 +132,6 @@ def test_wire_bundle_request_is_not_a_navigation(server):
     headers = Handler.seen[-1]
     assert headers["sec-fetch-dest"] == "script"
     assert "upgrade-insecure-requests" not in headers and "sec-fetch-user" not in headers
-
 
 def test_network_failure_still_records_finish():
     finished = Mock()
@@ -154,7 +141,6 @@ def test_network_failure_still_records_finish():
     with pytest.raises(cr.RequestsError):
         wire_session(finished=finished).get(f"http://127.0.0.1:{port}/", timeout=1)
     finished.assert_called_once()
-
 
 @pytest.mark.parametrize(
     "ua,target",
@@ -171,9 +157,7 @@ def test_transport_requires_an_exact_chrome_and_system_match(monkeypatch, ua, ta
     else:
         assert sdk_fallback._transport_problems(ua) == ["no_matching_tls_transport"]
 
-
-# --- discovery ---------------------------------------------------------------------------------
-
+# discovery
 
 def discovery_client(monkeypatch, cdn_get):
     class Cdn:
@@ -222,7 +206,6 @@ def discovery_client(monkeypatch, cdn_get):
     )
     return client
 
-
 def cdn_response(body, status=200):
     from io import BytesIO
 
@@ -234,10 +217,8 @@ def cdn_response(body, status=200):
         status_code=status, headers={}, text=body, content=body.encode(), raw=Raw(body.encode()), close=lambda: None
     )
 
-
 NAME = "SearchCometResultsPaginatedResultsQuery"
 BUNDLE = f'"{NAME}_facebookRelayOperation":"123456789012345"'
-
 
 @pytest.mark.parametrize("status", [401, 403, 302, 429, 404])
 def test_cdn_status_never_touches_the_account_and_other_bundles_still_count(monkeypatch, status):
@@ -248,7 +229,6 @@ def test_cdn_status_never_touches_the_account_and_other_bundles_still_count(monk
     client._rest_restricted_account.assert_not_called()
     client._drop_rejected_session.assert_not_called()
 
-
 def test_cdn_network_error_skips_only_that_bundle(monkeypatch):
     def get(url):
         if url.endswith("/a"):
@@ -257,7 +237,6 @@ def test_cdn_network_error_skips_only_that_bundle(monkeypatch):
 
     client = discovery_client(monkeypatch, get)
     assert sdk_fallback.discover_authenticated(client, {NAME})[NAME] == "123456789012345"
-
 
 def test_deadline_during_throttle_keeps_ids_already_found(monkeypatch):
     other = '"Depth2CommentsListPaginationQuery_facebookRelayOperation":"999999999999999"'
@@ -275,7 +254,6 @@ def test_deadline_during_throttle_keeps_ids_already_found(monkeypatch):
     assert found == {"Depth2CommentsListPaginationQuery": "999999999999999"}
     saved = client._redis.get(sdk_fallback.DOCS_KEY.format(account="test"))
     assert saved["operations"] == found
-
 
 @pytest.mark.parametrize("error", V8_STOPS)
 def test_interrupted_v8_stops_discovery_and_keeps_ids(monkeypatch, error):
@@ -296,7 +274,6 @@ def test_interrupted_v8_stops_discovery_and_keeps_ids(monkeypatch, error):
     assert len(fetched) == 2  # isolate không bao giờ nhận bundle thứ hai
     runtime.close.assert_called_once()
 
-
 def test_collect_stops_on_a_real_v8_timeout(monkeypatch):
     monkeypatch.setattr(operation_fallback, "V8_SECONDS", 0.03)
     runtime = operation_fallback.V8Operations()
@@ -305,19 +282,16 @@ def test_collect_stops_on_a_real_v8_timeout(monkeypatch):
     finally:
         runtime.close()
 
-
 @pytest.mark.parametrize("error", V8_STOPS)
 def test_collect_reports_interrupted_isolate(error):
     runtime = object.__new__(operation_fallback.V8Operations)
     runtime.add = Mock(side_effect=error)
     assert runtime.collect("source") is None
 
-
 def test_collect_skips_only_an_oversized_bundle():
     runtime = object.__new__(operation_fallback.V8Operations)
     runtime.add = Mock(side_effect=ValueError("too large"))
     assert runtime.collect("source") == {}
-
 
 @pytest.mark.parametrize("error", V8_STOPS)
 def test_public_discovery_saves_ids_when_v8_stops(monkeypatch, error):
@@ -366,9 +340,7 @@ def test_public_discovery_saves_ids_when_v8_stops(monkeypatch, error):
     assert runtime.add.call_count == 1
     assert sum("fbcdn" in url for url in urls) == 1
 
-
-# --- redirect, làm mới và lỗi thiết lập ---------------------------------------------------------
-
+# redirect, làm mới và lỗi thiết lập
 
 def refresh_client(result):
     get = Mock(side_effect=result) if isinstance(result, Exception) else Mock(return_value=result)
@@ -383,7 +355,6 @@ def refresh_client(result):
         REQUEST_TIMEOUT=(1, 1),
     )
 
-
 def test_refresh_redirect_fails_without_resting_the_account():
     client = refresh_client(
         SimpleNamespace(status_code=302, headers={"location": "https://web.facebook.com/"}, text="")
@@ -392,13 +363,11 @@ def test_refresh_redirect_fails_without_resting_the_account():
     client._rest_restricted_account.assert_not_called()
     client._check_session_headers.assert_called_once()
 
-
 def test_refresh_403_still_rests_the_account():
     client = refresh_client(SimpleNamespace(status_code=403, headers={}, text="", content=b""))
     with pytest.raises(core.AccountRestrictedError):
         http_refresh.refresh(client)
     client._rest_restricted_account.assert_called_once()
-
 
 def test_discovery_page_redirect_is_skipped_without_resting(monkeypatch):
     client = discovery_client(monkeypatch, lambda url: cdn_response(BUNDLE))
@@ -409,14 +378,12 @@ def test_discovery_page_redirect_is_skipped_without_resting(monkeypatch):
     client._rest_restricted_account.assert_not_called()
     client._check_session_headers.assert_called()
 
-
 def test_refresh_network_error_requeues_through_the_proxy_path():
     client = refresh_client(cr.RequestsError("secret-proxy-password"))
     with pytest.raises(core.NetworkError) as raised:
         http_refresh.refresh(client)
     assert isinstance(raised.value.__cause__, pool.ProxyPoolExhaustedError)
     assert "secret-proxy-password" not in str(raised.value)
-
 
 def test_seed_refuses_blocked_session(monkeypatch):
     from social_crawler.constants import facebook as fb
@@ -444,13 +411,11 @@ def test_seed_refuses_blocked_session(monkeypatch):
     blocked.return_value = False
     assert sdk_fallback.seed(cache, "test")["cookies"]["xs"] == "rejected"
 
-
 def test_session_setup_blocked_fails_closed_on_database_error(monkeypatch):
     from social_crawler.db import accounts, d1
 
     monkeypatch.setattr(d1, "query", Mock(side_effect=d1.D1Error("down")))
     assert accounts.session_setup_blocked("facebook", "test") is True
-
 
 def session_setup(monkeypatch, constructor):
     stored = {}
@@ -468,7 +433,6 @@ def session_setup(monkeypatch, constructor):
     monkeypatch.setattr(FacebookGraphQLClient, "__init__", constructor)
     return stored
 
-
 def test_busy_lease_or_proxy_does_not_lock_the_account_out_of_refresh(monkeypatch):
     def constructor(self, **kwargs):
         raise core.NetworkError("busy") from pool.ProxyPoolExhaustedError("busy")
@@ -478,7 +442,6 @@ def test_busy_lease_or_proxy_does_not_lock_the_account_out_of_refresh(monkeypatc
         asyncio.run(sessions.ensure_facebook_session(account="test"))
     assert "facebook:http_refresh_failed:test" not in stored
 
-
 def test_real_setup_failure_still_locks_refresh(monkeypatch):
     def constructor(self, **kwargs):
         raise core.SessionExpiredError("rejected")
@@ -486,7 +449,6 @@ def test_real_setup_failure_still_locks_refresh(monkeypatch):
     stored = session_setup(monkeypatch, constructor)
     assert not asyncio.run(sessions.ensure_facebook_session(account="test"))
     assert stored["facebook:http_refresh_failed:test"] == 1
-
 
 def test_budget_during_session_setup_skips_the_job(monkeypatch):
     def constructor(self, **kwargs):
@@ -497,7 +459,6 @@ def test_budget_during_session_setup_skips_the_job(monkeypatch):
         asyncio.run(sessions.ensure_facebook_session(account="test"))
     assert "facebook:http_refresh_failed:test" not in stored
 
-
 def test_budget_while_preparing_a_recipe_skips_the_job(monkeypatch):
     def constructor(self, **kwargs):
         raise RequestBudgetExceeded("today")
@@ -505,7 +466,6 @@ def test_budget_while_preparing_a_recipe_skips_the_job(monkeypatch):
     session_setup(monkeypatch, constructor)
     with pytest.raises(CrawlJobSkipped):
         sessions._ensure_facebook_recipe("test", "comments")
-
 
 def test_asset_throttle_keeps_lease_and_budget_without_account_rest(monkeypatch):
     client = object.__new__(FacebookGraphQLClient)
@@ -521,9 +481,7 @@ def test_asset_throttle_keeps_lease_and_budget_without_account_rest(monkeypatch)
     client._throttle_asset()
     assert sleep.call_args.args[0] <= max(client.ASSET_GAP_SECONDS)
 
-
-# --- cookie bị xoá giữa job không được sống lại ở job sau -------------------------------------------
-
+# cookie bị xoá giữa job không được sống lại ở job sau
 
 class JobHandler(http.server.BaseHTTPRequestHandler):
     set_cookie = None
@@ -542,7 +500,6 @@ class JobHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
 
 @pytest.fixture
 def job(monkeypatch):
@@ -614,7 +571,6 @@ def job(monkeypatch):
     yield SimpleNamespace(run=run_one_job, cache=cache, fb=fb)
     httpd.shutdown()
 
-
 def test_cookie_deleted_in_one_job_is_not_sent_by_the_next(job):
     JobHandler.set_cookie = "fr=deleted; Path=/; Domain=.facebook.com; Max-Age=0"
     job.run()
@@ -627,7 +583,6 @@ def test_cookie_deleted_in_one_job_is_not_sent_by_the_next(job):
     state = job.cache.store[job.fb.STATE_REDIS_KEY_TMPL.format(account="a")]
     assert "fr" not in {c["name"] for c in state["cookies"]}
 
-
 @pytest.mark.parametrize("name", ["xs", "c_user"])
 def test_session_cookie_deleted_stops_the_job_and_nothing_is_sent_again(job, name):
     JobHandler.set_cookie = f"{name}=gone; Path=/; Domain=.facebook.com; Max-Age=0"
@@ -638,7 +593,6 @@ def test_session_cookie_deleted_stops_the_job_and_nothing_is_sent_again(job, nam
     with pytest.raises(core.SessionExpiredError):
         job.run()
     assert len(JobHandler.seen) == 1
-
 
 def test_http_transport_replays_a_mac_session_on_linux(monkeypatch):
     """Phiên bắt bằng Chrome trên Mac chạy được từ VPS Linux: curl_cffi giả đúng vân tay Chrome macOS."""

@@ -10,7 +10,6 @@ from social_crawler.spiders.youtube.comment.comment import extract_comment_count
 from social_crawler.spiders.youtube.search import search
 from social_crawler.spiders.youtube.utils import parse_comment_count, parse_relative_time, parse_view_count
 
-
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -28,14 +27,12 @@ from social_crawler.spiders.youtube.utils import parse_comment_count, parse_rela
 def test_parse_view_count(text, expected):
     assert parse_view_count(text) == expected
 
-
 def test_parse_relative_time():
     now = 1_000_000_000
     assert parse_relative_time("17 giờ trước", now) == now - 17 * 3600
     assert parse_relative_time("2 days ago", now) == now - 2 * 86400
     assert parse_relative_time("1 tháng trước (đã chỉnh sửa)", now) == now - 30 * 86400
     assert parse_relative_time("", now) is None
-
 
 def _short(video_id):
     return {
@@ -46,7 +43,6 @@ def _short(video_id):
             "overlayMetadata": {"primaryText": {"content": "Short"}, "secondaryText": {"content": "1,2 Tr lượt xem"}},
         }
     }
-
 
 def test_search_page_has_videos_and_shorts_and_main_token():
     data = {
@@ -85,7 +81,6 @@ def test_search_page_has_videos_and_shorts_and_main_token():
     assert videos[1]["view_count"] == 1_200_000 and videos[1]["url"].endswith("/shorts/s1")
     assert search._next_token(data) == "MAIN"
 
-
 def test_post_value_prefers_player_meta():
     value = job._post_value(
         {"video_id": "v1", "title": "T", "timestamp": 123, "like_count": 5, "view_count": 9, "channel_handle": "@kenh"},
@@ -97,7 +92,6 @@ def test_post_value_prefers_player_meta():
     assert value["create_time"] == 123 and value["like_count"] == 5
     assert value["url"] == "https://www.youtube.com/shorts/v1"
     assert value["channel_url"] == "https://www.youtube.com/@kenh" and value["search_mode"] == "shorts"
-
 
 @pytest.mark.parametrize(
     ("kind", "target"),
@@ -119,7 +113,6 @@ def test_dispatch_routes_youtube(monkeypatch, kind, target):
     asyncio.run(dispatch.handle_request(request))
     assert called == [target]
 
-
 def test_kafka_loop_forwards_youtube_to_lane_queues(monkeypatch):
     pushed = []
 
@@ -135,7 +128,6 @@ def test_kafka_loop_forwards_youtube_to_lane_queues(monkeypatch):
     )
     assert pushed == [(job.SEARCH_QUEUE_KEY, 1), (job.COMMENTS_QUEUE_KEY, 2)]
 
-
 def test_lane_proxy_falls_back_when_marked_bad(monkeypatch):
     monkeypatch.setattr(job, "_proxy_urls", lambda: ["http://a", "http://b"])
     monkeypatch.setattr(job, "worker_lane", lambda: 3)
@@ -146,7 +138,6 @@ def test_lane_proxy_falls_back_when_marked_bad(monkeypatch):
     job.mark_proxy_bad("http://a")
     assert job._proxy() is None  # mọi proxy nghỉ -> IP máy
     job._bad_proxies.clear()
-
 
 def test_lane_and_worker_counts_come_from_settings(monkeypatch):
     from social_crawler.consumer.jobs import public_page, threads_channel
@@ -170,7 +161,6 @@ def test_lane_and_worker_counts_come_from_settings(monkeypatch):
     assert job.active_lanes() == 4  # 0 = tự chia: 16 // 4
     values["lanes_total"] = 40
     assert job.active_lanes() == 10
-
 
 def test_lane_proxy_skips_a_dead_proxy(monkeypatch):
     monkeypatch.setattr(job.time, "monotonic", lambda: 10.0)
@@ -197,7 +187,6 @@ def test_lane_proxy_skips_a_dead_proxy(monkeypatch):
     assert "http://dead:1" in job._bad_proxies
     job._bad_proxies.clear()
 
-
 def test_proxy_urls_loads_on_startup_and_refreshes_after_ttl(monkeypatch):
     now = 0.0
     calls = []
@@ -213,7 +202,6 @@ def test_proxy_urls_loads_on_startup_and_refreshes_after_ttl(monkeypatch):
     now = job.PROXY_REFRESH_SECONDS
     assert job._proxy_urls() == ["http://proxy:1"]
     assert calls == ["youtube", "youtube"]
-
 
 def test_lane_proxy_checks_at_startup_and_rechecks_after_ttl(monkeypatch):
     now = 0.0
@@ -247,7 +235,6 @@ def test_lane_proxy_checks_at_startup_and_rechecks_after_ttl(monkeypatch):
     now = job.PROXY_CHECK_SECONDS
     assert asyncio.run(job.lane_proxy()) == "http://proxy:1"
     assert len(requests) == 2
-
 
 def test_proxy_lease_rotates_and_holds(monkeypatch):
     """Tài khoản giữ riêng proxy trong lúc chạy; tài khoản khác lấy proxy kế tiếp; hết proxy của nền tảng thì job chờ."""
@@ -310,9 +297,7 @@ def test_proxy_lease_rotates_and_holds(monkeypatch):
     proxy_lease.release(first, "acc1", cache)
     assert proxy_lease.claim("facebook", "acc3", cache)["id"] == 1  # acc1 xong -> acc3 được đôn lên ngay
 
-
-# ---- Số bình luận (InnerTube /next) ----
-
+# Số bình luận (InnerTube /next)
 
 def _panel(text, key="targetId"):
     return {
@@ -321,7 +306,6 @@ def _panel(text, key="targetId"):
             "header": {"engagementPanelTitleHeaderRenderer": {"contextualInfo": {"runs": [{"text": text}]}}},
         }
     }
-
 
 def _entry_point(comment_count):
     return {
@@ -342,17 +326,14 @@ def _entry_point(comment_count):
         }
     }
 
-
 def test_extract_comment_count_from_engagement_panel():
     data = {"engagementPanels": [{"engagementPanelSectionListRenderer": {"targetId": "other"}}, _panel("1,7 N")]}
     assert extract_comment_count(data) == 1700
     assert extract_comment_count({"engagementPanels": [_panel("551", key="panelIdentifier")]}) == 551
 
-
 def test_extract_comment_count_from_entry_point_header():
     assert extract_comment_count(_entry_point({"simpleText": "1.234"})) == 1234
     assert extract_comment_count(_entry_point({"runs": [{"text": "1.2K"}]})) == 1200
-
 
 def test_extract_comment_count_none_when_missing():
     assert extract_comment_count({}) is None
@@ -360,7 +341,6 @@ def test_extract_comment_count_none_when_missing():
         extract_comment_count({"engagementPanels": [{"engagementPanelSectionListRenderer": {"targetId": "x"}}]}) is None
     )
     assert extract_comment_count(_entry_point({"simpleText": "Bình luận đã bị tắt"})) is None
-
 
 @pytest.mark.parametrize(
     ("text", "expected"),
@@ -378,7 +358,6 @@ def test_extract_comment_count_none_when_missing():
 )
 def test_parse_comment_count(text, expected):
     assert parse_comment_count(text) == expected
-
 
 def test_post_value_comment_count_only_when_present():
     assert job._post_value({"video_id": "v1", "comment_count": 12}, {}, None)["comment_count"] == 12

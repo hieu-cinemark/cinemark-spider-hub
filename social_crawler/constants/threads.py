@@ -23,7 +23,7 @@ TEXT_FEED_REPLIES_URL = "https://www.threads.com/api/v1/text_feed/{post_id}/repl
 REST_READ_UA = "Barcelona 289.0.0.14.109 Android"
 IG_APP_ID = "238260118697367"
 
-# --- Key Redis
+# Key Redis
 # Cùng lý do tạo key theo từng tài khoản như constants/facebook.py - mỗi tài khoản cần
 # cache session/token riêng để xoay vòng giữa các mục INSTAGRAM_ACCOUNTS không đè lên
 # cache của tài khoản khác.
@@ -55,10 +55,10 @@ MAX_CONSECUTIVE_SEEN_ONLY_PAGES = int(os.getenv("THREADS_SEEN_ONLY_PAGES", "80")
 # 100 -> 130 (25/10/2026), cùng lý do với MAX_CONSECUTIVE_EMPTY_NEW_PAGES.
 DEFAULT_MAX_PAGES = int(os.getenv("THREADS_MAX_PAGES", "130"))
 
-# --- Cache token
+# Cache token
 CACHE_MAX_AGE_SECONDS = 6 * 3600
 
-# --- Thử lại/backoff (graphql_client.py)
+# Thử lại/backoff (graphql_client.py)
 # 3 -> 5 (17/10/2026): proxy xoay qua đường mạng nhà dân hay rớt cả phút (Viettel "adslfail", CONNECT 500), 3 lần
 # cách 2s/4s hỏng hết và bỏ cả từ khoá; 5 lần giãn 2/4/8/16s, kèm reset IP cổng proxy từ lần lỗi mạng thứ 2.
 MAX_RETRIES = 5
@@ -66,7 +66,7 @@ RETRY_BACKOFF_BASE_SECONDS = 2.0
 # Cùng lý do như RETRY_BACKOFF_JITTER_SECONDS trong constants/facebook.py.
 RETRY_BACKOFF_JITTER_SECONDS = 1.0
 
-# --- Giãn cách request (graphql_client.py)
+# Giãn cách request (graphql_client.py)
 # 1.5-2.5s -> 4-9s + "dừng đọc" (27/10/2026): ~60 request trong 2-3 phút rồi đứng chờ hết giờ (trần theo giờ) là một
 # tràng request dồn dập từ một tài khoản - giờ rải ra trong giờ. Xem LONG_PAUSE_* của constants/facebook.py.
 # 28/10/2026: nới lại một chút (2.5-5s, 5% nghỉ thêm 10-30s); nghỉ giữa các job giữ nguyên.
@@ -80,7 +80,7 @@ LONG_PAUSE_MAX_SECONDS = float(os.getenv("THREADS_LONG_PAUSE_MAX", "30"))
 THROTTLE_REDIS_KEY_TMPL = "threads:adaptive_interval:{account}"
 ADAPTIVE_INTERVAL_MAX_SECONDS = 12.0
 
-# --- Hồ sơ kênh (features/profiles/) - follower cho trang "Xuất thông tin theo kênh" của cinemark (20/10/2026)
+# Hồ sơ kênh (features/profiles/) - follower cho trang "Xuất thông tin theo kênh" của cinemark (20/10/2026)
 # Query hovercard bắt từ trình duyệt thật (rê chuột lên tên người dùng). doc_id do Threads đổi theo bản build - hết hiệu
 # lực thì response không còn data.user (errors) và worker dừng, không ghi "không tìm thấy" hàng loạt; bắt lại doc_id mới
 # từ DevTools rồi sửa ở đây.
@@ -107,7 +107,7 @@ PROFILE_MAX_PER_RUN = 200
 PROFILE_GAP_MIN_SECONDS = 3.0
 PROFILE_GAP_MAX_SECONDS = 7.0
 
-# --- Các trường request bắt được (bootstrap.py)
+# Các trường request bắt được (bootstrap.py)
 # threads.com chạy trên cùng stack GraphQL Comet/Barcelona với Facebook - đã xác nhận với
 # một request BarcelonaPostPageStrongIdTargetQuery thật bắt được, body form của nó mang
 # đúng các trường này (cùng tập với STATIC_BODY_FIELDS của constants/facebook.py).

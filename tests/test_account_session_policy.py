@@ -16,20 +16,16 @@ NOW = 1_800_000_000
 MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/156.0.0.0 Safari/537.36"
 real_policy = pytest.mark.real_session_policy
 
-
 def good_cookies(age_days=5):
     return {"c_user": "123", "xs": f"33:abc:2:{NOW - age_days * 86400}:-1:1", "datr": "d", "sb": "s", "fr": "f"}
 
-
-# --- cookie ---------------------------------------------------------------------------------------
-
+# cookie
 
 def test_cookie_from_a_real_browser_passes():
     result = session_quality.assess(good_cookies(), MAC_UA, "123", now=NOW)
     assert result.usable
     assert result.facts["xs_age_days"] == 5
     assert result.facts["ua_system"] == "mac"
-
 
 @pytest.mark.parametrize(
     "ua",
@@ -41,7 +37,6 @@ def test_cookie_from_a_real_browser_passes():
 )
 def test_impossible_chrome_build_is_refused(ua):
     assert session_quality.assess(good_cookies(), ua, "123", now=NOW).problems == ["user_agent_impossible_chrome_build"]
-
 
 @pytest.mark.parametrize(
     "ua",
@@ -55,14 +50,11 @@ def test_impossible_chrome_build_is_refused(ua):
 def test_real_user_agents_pass(ua):
     assert session_quality.assess(good_cookies(), ua, "123", now=NOW).usable
 
-
 def test_session_from_the_lost_test_account_is_refused():
     assert "xs_too_old" in session_quality.assess(good_cookies(376), MAC_UA, "123", now=NOW).problems
 
-
 def test_old_session_inside_the_limit_passes():
     assert session_quality.assess(good_cookies(142), MAC_UA, "123", now=NOW).usable
-
 
 def test_missing_parts_and_wrong_owner_are_refused():
     assert session_quality.assess({}, None, now=NOW).problems == [
@@ -73,26 +65,21 @@ def test_missing_parts_and_wrong_owner_are_refused():
     ]
     assert "c_user_mismatch" in session_quality.assess(good_cookies(), MAC_UA, "999", now=NOW).problems
 
-
 def test_unreadable_xs_is_unknown_not_refused():
     cookies = {**good_cookies(), "xs": "not-a-known-format"}
     result = session_quality.assess(cookies, MAC_UA, "123", now=NOW)
     assert result.usable and result.facts["xs_age_days"] is None
-
 
 def test_facts_never_contain_cookie_values():
     cookies = good_cookies()
     facts = str(session_quality.assess(cookies, MAC_UA, "123", now=NOW).facts)
     assert cookies["xs"] not in facts and "abc" not in facts
 
-
 def test_url_encoded_xs_is_read():
     cookies = {**good_cookies(), "xs": f"33%3Aabc%3A2%3A{NOW - 10 * 86400}%3A-1%3A1"}
     assert session_quality.assess(cookies, MAC_UA, "123", now=NOW).facts["xs_age_days"] == 10
 
-
-# --- một phiên một client ----------------------------------------------------------------------------
-
+# một phiên một client
 
 @real_policy
 def test_facebook_nurture_never_opens_a_browser(monkeypatch):
@@ -113,14 +100,11 @@ def test_facebook_nurture_never_opens_a_browser(monkeypatch):
     )
     assert outcome == "skipped"
 
-
 def test_manual_chrome_uses_the_chrome_build_the_crawler_can_impersonate():
     assert "for Testing" in open_account_browser.chrome_app_for("facebook", None)
     assert open_account_browser.chrome_app_for("threads", None) == "Google Chrome"
 
-
-# --- đo IP proxy ----------------------------------------------------------------------------------------
-
+# đo IP proxy
 
 @real_policy
 @pytest.mark.parametrize(
@@ -136,9 +120,7 @@ def test_manual_chrome_uses_the_chrome_build_the_crawler_can_impersonate():
 def test_measure_only_concludes_from_complete_data(ips, label):
     assert measure_proxy_ip.classify(ips) == label
 
-
-# --- dòng thời gian ------------------------------------------------------------------------------------
-
+# dòng thời gian
 
 @pytest.mark.parametrize(
     "headers,signal",
@@ -151,18 +133,15 @@ def test_measure_only_concludes_from_complete_data(ips, label):
 def test_logout_signal_names_the_header(headers, signal):
     assert http_refresh.logout_signal(headers) == signal
 
-
 @real_policy
 def test_failed_event_write_never_breaks_the_caller(monkeypatch):
     monkeypatch.setattr(account_events.d1_pool, "record_event", Mock(side_effect=account_events.d1.D1Error("down")))
     account_events.record("facebook", "a", "anything", detail=1)
 
-
 @real_policy
 def test_event_without_an_account_is_dropped(monkeypatch):
     monkeypatch.setattr(account_events.d1_pool, "record_event", Mock(side_effect=AssertionError("no write")))
     account_events.record("facebook", "", "anything")
-
 
 @real_policy
 def test_logout_event_records_signal_without_query_string(monkeypatch):
@@ -184,7 +163,6 @@ def test_logout_event_records_signal_without_query_string(monkeypatch):
     assert "secret" not in str(details)
     assert "set_login_logged_out" in client._drop_rejected_session.call_args.args[0]
 
-
 @real_policy
 def test_dead_check_writes_an_event(monkeypatch):
     monkeypatch.setattr(account_events.d1, "query", lambda *a, **k: [])
@@ -195,9 +173,7 @@ def test_dead_check_writes_an_event(monkeypatch):
     accounts.record_cookie_check("facebook", "a", status="dead", note="x")
     assert events.call_args.args[2] == "session_marked_dead"
 
-
-# --- không còn đăng nhập tự động -------------------------------------------------------------------
-
+# không còn đăng nhập tự động
 
 @pytest.mark.parametrize("module", ["facebook", "threads"])
 def test_account_without_session_never_opens_a_browser(monkeypatch, module):
@@ -214,7 +190,6 @@ def test_account_without_session_never_opens_a_browser(monkeypatch, module):
     cache = SimpleNamespace(get=lambda key: None, set=Mock(), delete=Mock())
     with pytest.raises(RuntimeError, match="import cookies"):
         bootstrap._get_authenticated_context(object(), cache, None, False, prefer_account="a@x.com")
-
 
 def test_old_cookie_check_message_is_skipped_not_run_as_a_search(monkeypatch):
     import asyncio

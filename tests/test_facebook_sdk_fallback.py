@@ -25,7 +25,6 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/
 NAME = "SearchCometResultsPaginatedResultsQuery"
 ID = "123456789012345"
 
-
 class Cache:
     def __init__(self):
         self.data = {
@@ -54,11 +53,9 @@ class Cache:
     def delete(self, key):
         self.data.pop(key, None)
 
-
 class Raw(io.BytesIO):
     def read1(self, size=-1, decode_content=False):
         return super().read1(size)
-
 
 def response(text, status=200, headers=None):
     return SimpleNamespace(
@@ -70,7 +67,6 @@ def response(text, status=200, headers=None):
         close=lambda: None,
     )
 
-
 def bundle(name=NAME):
     # Regex tĩnh không thấy ID tính toán này; phải chạy factory module.
     return (
@@ -78,7 +74,6 @@ def bundle(name=NAME):
         + name
         + '_facebookRelayOperation",[],function(a,b,c,d,e,f){e.exports=[12345,67890,12345].join("")},98);'
     )
-
 
 @pytest.fixture
 def environment(monkeypatch):
@@ -130,7 +125,6 @@ def environment(monkeypatch):
     monkeypatch.setattr(sdk.requests, "Session", Session)
     return SimpleNamespace(cache=Cache(), calls=calls, throttle=throttle, Session=Session)
 
-
 def test_real_v8_resolves_computed_ids_and_graphql_parameters():
     runtime = ops.V8Operations()
     try:
@@ -143,7 +137,6 @@ def test_real_v8_resolves_computed_ids_and_graphql_parameters():
     finally:
         runtime.close()
 
-
 def test_v8_infinite_loop_is_interrupted(monkeypatch):
     monkeypatch.setattr(ops, "V8_SECONDS", 0.03)
     runtime = ops.V8Operations()
@@ -152,7 +145,6 @@ def test_v8_infinite_loop_is_interrupted(monkeypatch):
             runtime.add("while (true) {}")
     finally:
         runtime.close()
-
 
 def test_browserless_setup_then_all_recipe_types(environment):
     c = FacebookGraphQLClient(redis_cache=environment.cache, account="test")
@@ -184,10 +176,8 @@ def test_browserless_setup_then_all_recipe_types(environment):
             assert session.cookies.get("c_user") == "123"
     assert environment.cache.get(http_refresh.PUBLIC_DOCS_KEY) is None
 
-
 def cached_operations(cache):
     return cache.get(fb.REPLIES_REDIS_KEY_TMPL.format(account="test"))["reply_operations"]
-
 
 def test_imported_cookie_without_origin_ua_does_not_reuse_db_identity(environment):
     environment.cache.delete(IDENTITY_KEY.format(account="test"))
@@ -196,7 +186,6 @@ def test_imported_cookie_without_origin_ua_does_not_reuse_db_identity(environmen
     assert not environment.calls
     accounts.get_account_by_key.assert_not_called()
     core.account_lease.release.assert_called_once()
-
 
 @pytest.mark.parametrize("status", [403, 429])
 def test_discovery_restriction_stops_after_first_request(environment, monkeypatch, status):
@@ -210,14 +199,12 @@ def test_discovery_restriction_stops_after_first_request(environment, monkeypatc
     assert environment.cache.get(fb.CACHE_REDIS_KEY_TMPL.format(account="test")) is None
     core.account_lease.release.assert_called_once()
 
-
 def test_budget_exhaustion_during_discovery_never_fetches_next_asset(environment):
     environment.throttle.side_effect = [None, None, RequestBudgetExceeded("test budget")]
     with pytest.raises(RequestBudgetExceeded):
         FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     assert len(environment.calls) == 2
     core.account_lease.release.assert_called_once()
-
 
 def test_existing_recipes_are_not_replaced(environment):
     c = FacebookGraphQLClient(redis_cache=environment.cache, account="test")
@@ -231,7 +218,6 @@ def test_existing_recipes_are_not_replaced(environment):
     assert environment.cache.get(key)["doc_id"] == "captured"
     assert len(environment.calls) == before
 
-
 def test_stale_document_falls_back_once_without_swapping_variables(environment, monkeypatch):
     c = FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     error = response(json.dumps({"errors": [{"message": "GraphQL document with ID old was not found"}]}))
@@ -244,7 +230,6 @@ def test_stale_document_falls_back_once_without_swapping_variables(environment, 
     assert bodies[0]["doc_id"] != bodies[1]["doc_id"]
     assert bodies[0]["variables"] == bodies[1]["variables"]
     discover.assert_called_once_with(c, {NAME}, force=True)
-
 
 @pytest.mark.parametrize(
     "url",
@@ -260,13 +245,11 @@ def test_discovery_rejects_external_or_credential_urls(url):
     assert not ops.allowed_url(url)
     assert not ops.allowed_url(url, asset=True)
 
-
 def test_extensionless_bootloader_assets_are_discovered():
     assert ops.script_urls(
         '{"rsrcMap":{"a":{"src":"https:\\/\\/static.xx.fbcdn.net\\/rsrc.php\\/v4abc","type":"js"}}}',
         "https://www.facebook.com/",
     ) == ["https://static.xx.fbcdn.net/rsrc.php/v4abc"]
-
 
 def test_disable_fallback_sends_no_requests(environment, monkeypatch):
     monkeypatch.setenv("FACEBOOK_GQL_FALLBACK_ENABLED", "0")
@@ -274,13 +257,11 @@ def test_disable_fallback_sends_no_requests(environment, monkeypatch):
         FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     assert not environment.calls
 
-
 def test_cookie_from_another_database_account_is_rejected(environment):
     accounts.get_account_by_key.return_value = {"id": "999"}
     with pytest.raises(core.SessionExpiredError):
         FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     assert not environment.calls
-
 
 def test_db_cookie_metadata_survives_recipe_expiry(environment):
     environment.cache.data.clear()
@@ -294,7 +275,6 @@ def test_db_cookie_metadata_survives_recipe_expiry(environment):
     assert environment.cache.get(IDENTITY_KEY.format(account="test"))["user_agent"] == UA
     environment.cache.delete(fb.CACHE_REDIS_KEY_TMPL.format(account="test"))
     assert sdk.seed(environment.cache, "test")["headers"]["user-agent"] == UA
-
 
 def test_missing_pagination_preserves_captured_query_and_renewed_cookie(environment):
     c = FacebookGraphQLClient(redis_cache=environment.cache, account="test")
@@ -310,7 +290,6 @@ def test_missing_pagination_preserves_captured_query_and_renewed_cookie(environm
     assert saved["pagination"]["fb_api_req_friendly_name"] == "CommentsListComponentsPaginationQuery"
     assert saved["cookies"]["xs"] == "renewed"
 
-
 def test_structured_restriction_in_http_200_stops_discovery(environment, monkeypatch):
     monkeypatch.setattr(environment.Session, "get", Mock(return_value=response('{"error":1675004}')))
     rest = Mock()
@@ -319,7 +298,6 @@ def test_structured_restriction_in_http_200_stops_discovery(environment, monkeyp
         FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     assert environment.Session.get.call_count == 1
     rest.assert_called_once_with("error_1675004")
-
 
 def test_search_pagination_is_filled_without_replacing_initial_query(environment):
     c = FacebookGraphQLClient(redis_cache=environment.cache, account="test")
@@ -334,18 +312,15 @@ def test_search_pagination_is_filled_without_replacing_initial_query(environment
     assert variables["cursor"] == "next-cursor"
     assert variables["args"]["text"] == "film"
 
-
-# --- "Rỗng mềm" (http_refresh.is_empty_node, 18/11/2026) ---
+# "Rỗng mềm" (http_refresh.is_empty_node, 18/11/2026)
 
 EMPTY = json.dumps({"data": {"node": None}, "extensions": {"is_final": True}})
-
 
 def test_is_empty_node_only_matches_the_bare_null_node_shape():
     assert http_refresh.is_empty_node(json.loads(EMPTY))
     assert not http_refresh.is_empty_node({"data": {"node": {"id": "1"}}, "extensions": {"is_final": True}})
     assert not http_refresh.is_empty_node({"data": {"node": None}, "extensions": {"is_final": False}})
     assert not http_refresh.is_empty_node({"data": {"node": None}, "errors": [{}], "extensions": {"is_final": True}})
-
 
 def _empty_node_client(environment, monkeypatch, responses):
     monkeypatch.setattr(core, "EMPTY_NODE_RETRY_WAIT_SECONDS", (0.0, 0.0))
@@ -356,13 +331,11 @@ def _empty_node_client(environment, monkeypatch, responses):
     c._rest_restricted_account = Mock()
     return c
 
-
 def test_empty_node_rests_then_retries_once_and_succeeds(environment, monkeypatch):
     c = _empty_node_client(environment, monkeypatch, [EMPTY, '{"data":{"ok":true}}'])
     assert c.search("film")["data"]["ok"]
     assert c._post_with_retry.call_count == 2
     c._rest_restricted_account.assert_not_called()
-
 
 def test_empty_node_twice_drops_the_request_without_resting_the_account(environment, monkeypatch):
     c = _empty_node_client(environment, monkeypatch, [EMPTY, EMPTY])
@@ -370,7 +343,6 @@ def test_empty_node_twice_drops_the_request_without_resting_the_account(environm
         c.search("film")
     assert c._post_with_retry.call_count == 2  # không gửi lại liên tục như facebook-gql-scraper
     c._rest_restricted_account.assert_not_called()
-
 
 def test_repeated_empty_nodes_after_resting_rest_the_account(environment, monkeypatch):
     c = _empty_node_client(environment, monkeypatch, [EMPTY] * 6)

@@ -5,7 +5,6 @@ from enum import StrEnum
 
 GRAPHQL_URL = "https://www.facebook.com/api/graphql/"
 
-
 class FacebookEntityType(StrEnum):
     """Các giá trị `__typename` GraphQL của Facebook mà project này rẽ nhánh trực tiếp. Không
     đầy đủ - chỉ những cái có xử lý riêng ở đâu đó trong extract.py."""
@@ -15,7 +14,6 @@ class FacebookEntityType(StrEnum):
     PHOTO = "Photo"
     VIDEO = "Video"
     HASHTAG = "Hashtag"
-
 
 # Node id của loại reaction trên Facebook là một id số cố định, giống nhau trên mọi tài
 # khoản/ngôn ngữ - khác với top_reactions[].node.localized_name, vốn trả về theo ngôn ngữ
@@ -34,8 +32,7 @@ REACTION_ID_TO_NAME = {
     "613557422527858": "care",
 }
 
-
-# --- Key Redis
+# Key Redis
 # Mọi key theo phiên đăng nhập đều được tạo theo mẫu cho từng tài khoản (`{account}` =
 # email đăng nhập của tài khoản, đã chuẩn hoá - xem bootstrap._account_key - hoặc
 # DEFAULT_ACCOUNT_KEY cho các luồng đăng nhập tay / import cookie hoàn toàn không đi qua
@@ -84,11 +81,11 @@ MAX_CONSECUTIVE_EMPTY_NEW_PAGES = int(os.getenv("FACEBOOK_NO_NEW_PAGES", "10"))
 # Facebook - từ khoá đông bài chạm trần kết quả nếu gộp nhiều ngày), phần cũ hơn vẫn gộp theo auto_window_days.
 SWEEP_DAILY_RECENT_DAYS = 7
 
-# --- Cache token
+# Cache token
 # fb_dtsg/lsd/__rev thường còn hiệu lực vài giờ - quá mốc này thì bootstrap lại
 CACHE_MAX_AGE_SECONDS = 6 * 3600
 
-# --- Thử lại/backoff (graphql_client.py)
+# Thử lại/backoff (graphql_client.py)
 # Thử lại các lỗi tạm thời (bị giới hạn rate, 5xx, mạng chập chờn) với backoff.
 # 401/403 KHÔNG thử lại - đó là token đã chết, không phải quá tải.
 # 3 -> 5 (17/10/2026): proxy xoay qua đường mạng nhà dân hay rớt cả phút (Viettel "adslfail", CONNECT 500), 3 lần
@@ -100,7 +97,7 @@ RETRY_BACKOFF_BASE_SECONDS = 2.0
 # như jitter giãn cách request bên dưới, chỉ là áp cho backoff thay vì nhịp thường.
 RETRY_BACKOFF_JITTER_SECONDS = 1.0
 
-# --- Giãn cách request (graphql_client.py)
+# Giãn cách request (graphql_client.py)
 # Mọi spider ở đây gọi thẳng curl_cffi thay vì đi qua downloader của Scrapy, nên
 # DOWNLOAD_DELAY/AUTOTHROTTLE của Scrapy không bao giờ áp dụng - không có phần này, các
 # trang/query liên tiếp sẽ bắn đi không có khoảng nghỉ nào. Jitter tránh khoảng cách đều
@@ -123,7 +120,7 @@ LONG_PAUSE_MAX_SECONDS = float(os.getenv("FACEBOOK_LONG_PAUSE_MAX", "40"))
 THROTTLE_REDIS_KEY_TMPL = "facebook:adaptive_interval:{account}"
 ADAPTIVE_INTERVAL_MAX_SECONDS = 12.0
 
-# --- Các trường request bắt được (bootstrap.py)
+# Các trường request bắt được (bootstrap.py)
 # Các trường trong body form-urlencoded đáng giữ để phát lại request GraphQL qua HTTP
 # thường. __dyn/__csr/__hsdp/__hblp/__sjsp cố ý bỏ qua: chúng là bytecode mô tả module JS
 # nào đã được nạp, chỉ dùng cho việc chia nhỏ code phía client - server vẫn trả lời bình

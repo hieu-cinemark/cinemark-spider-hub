@@ -80,7 +80,7 @@ SEC_CH_UA_PLATFORM_VERSION = "15.5.0"
 # giá trị đó để hai đường khớp từng byte, không chỉ khớp "cùng là tiếng Việt".
 ACCEPT_LANGUAGE = "vi-VN"
 
-# --- Hồ sơ trình duyệt RIÊNG cho từng tài khoản -------------------------------------------------
+# Hồ sơ trình duyệt RIÊNG cho từng tài khoản
 #
 # Vì sao cần: trước đây MỌI tài khoản đều khai cùng một UA (Chrome 151 trên macOS) và cùng
 # một bộ Client Hints. Với mắt thường thì "nhiều người dùng Việt Nam trên cùng một cấu
@@ -122,7 +122,6 @@ _DEVICE_VARIANTS: tuple[dict[str, str], ...] = (
     },
 )
 
-
 def _variant_for(account_key: str | None) -> dict[str, str]:
     """Biến thể thiết bị của một tài khoản - tất định theo account_key.
 
@@ -132,7 +131,6 @@ def _variant_for(account_key: str | None) -> dict[str, str]:
         return _DEVICE_VARIANTS[0]
     digest = hashlib.sha256(account_key.encode()).hexdigest()
     return _DEVICE_VARIANTS[int(digest, 16) % len(_DEVICE_VARIANTS)]
-
 
 def device_profile(account_key: str | None) -> dict[str, str]:
     """Hồ sơ thiết bị của một tài khoản: User-Agent, Client Hints và target curl_cffi.
@@ -180,7 +178,6 @@ def device_profile(account_key: str | None) -> dict[str, str]:
         "brands": brands,
     }
 
-
 def _platform_of(user_agent: str) -> str:
     if "Android" in user_agent:
         return "Android"
@@ -189,7 +186,6 @@ def _platform_of(user_agent: str) -> str:
     if "Windows" in user_agent:
         return "Windows"
     return "Linux"
-
 
 def build_ua_override(user_agent: str) -> dict | None:
     """Payload cho CDP Emulation.setUserAgentOverride, khai đúng trình duyệt mà UA mô tả.
@@ -249,7 +245,6 @@ def build_ua_override(user_agent: str) -> dict | None:
         },
     }
 
-
 def ua_override_for_account(account_key: str | None) -> dict:
     """Payload CDP Emulation.setUserAgentOverride cho hồ sơ của một tài khoản.
 
@@ -282,8 +277,7 @@ def ua_override_for_account(account_key: str | None) -> dict:
         },
     }
 
-
-# --- UA riêng của tài khoản (cookie import mang mục useragent=...) ---------------------------
+# UA riêng của tài khoản (cookie import mang mục useragent=...)
 #
 # Một UA riêng chỉ dùng được khi CẢ HAI đường khai được nó trung thực:
 #   - đường trình duyệt: Chromium thật là CHROME_MAJOR -> UA phải là Chrome CHROME_MAJOR
@@ -296,7 +290,6 @@ _CUSTOM_UA_TARGET_BY_PLATFORM = {
     "macOS": f"chrome{CHROME_MAJOR}_macos",
     "Windows": f"chrome{CHROME_MAJOR}",
 }
-
 
 def upgrade_user_agent(user_agent: str) -> str:
     """UA Chrome / Edge / Opera desktop (Windows, macOS) của bản khác -> UA Chrome CHROME_MAJOR cùng hệ điều hành (30/10/2026).
@@ -314,7 +307,6 @@ def upgrade_user_agent(user_agent: str) -> str:
         return user_agent
     return f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROME_MAJOR}.0.0.0 Safari/537.36"
 
-
 def custom_ua_target(user_agent: str | None) -> str | None:
     """Target curl_cffi khớp với một UA riêng, hoặc None nếu UA đó không dùng được (xem trên)."""
     if not user_agent or "Edg/" in user_agent or "OPR/" in user_agent or "Mobile" in user_agent:
@@ -324,13 +316,11 @@ def custom_ua_target(user_agent: str | None) -> str | None:
         return None
     return _CUSTOM_UA_TARGET_BY_PLATFORM.get(_platform_of(user_agent))
 
-
 def resolve_ua_override(account_key: str | None, user_agent: str | None = None) -> dict:
     """Payload CDP cho đường trình duyệt: UA riêng nếu dùng được, không thì hồ sơ tài khoản."""
     if custom_ua_target(user_agent):
         return build_ua_override(user_agent)
     return ua_override_for_account(account_key)
-
 
 def resolve_profile(account_key: str | None, user_agent: str | None = None) -> dict:
     """Hồ sơ cho đường replay, cùng quy tắc với resolve_ua_override - dựng thẳng TỪ payload

@@ -32,7 +32,7 @@ SEARCH_WEB_SEARCH_CODE = (
     '"mt_search_general_user_live_card":1}},"search_server":{}}}'
 )
 
-# --- Key Redis
+# Key Redis
 # Cùng lý do tạo key theo từng tài khoản như constants/facebook.py.
 DEFAULT_ACCOUNT_KEY = "default"
 ACCOUNT_ROTATION_REDIS_KEY = "tiktok:account_rotation_index"
@@ -56,7 +56,7 @@ SEEN_HASHTAGS_KEY = "tiktok:seen_hashtag_ids"
 RELATED_HASHTAGS_KEY_TMPL = "tiktok:related_hashtags:{keyword_id}"
 RELATED_HASHTAGS_TTL_SECONDS = 14 * 24 * 3600
 
-# --- Mở rộng hashtag theo BFS (hashtag_search/search.py)
+# Mở rộng hashtag theo BFS (hashtag_search/search.py)
 # Các tag xuất hiện cùng được lưu trong Redis để duyệt trên dashboard. Một bước nhảy chỉ
 # chạy sau khi người vận hành chấp nhận chip (tạo từ khoá + crawl) - spider không bao giờ
 # tự publish crawl_requests tiếp theo. depth 0 = hashtag xếp hàng ban đầu; mỗi bước nhảy
@@ -75,7 +75,7 @@ BFS_MAX_PAGES = 10
 # ra ít nhất một bài mới.
 MAX_CONSECUTIVE_EMPTY_NEW_PAGES = 20
 
-# --- Thăm dò quá chỗ TikTok báo hết (17/11/2026)
+# Thăm dò quá chỗ TikTok báo hết (17/11/2026)
 # hasMore=false KHÔNG phải điểm dừng thật: đo tay trên một hashtag thấy feed hết ở cursor 292 (itemList rỗng), nhưng gửi
 # cursor lớn hơn vẫn ra video - 293 -> 12 video (cursor trả về 305), 300 -> 14 video (-> 314), 322 -> 0. Nên khi TikTok báo
 # hết, thử cộng lần lượt các bước nhảy này vào cursor cuối; trang đầu tiên có video được dùng tiếp như một trang bình
@@ -84,7 +84,7 @@ PROBE_CURSOR_STEPS = (1, 8, 15, 30, 60)
 # Feed hết ngay trang đầu là hashtag bé thật (đo #meminbymoli: 17 video, thăm dò 5 request ra 0 video) - đừng thăm dò.
 PROBE_MIN_PAGES = 2
 
-# --- Giãn cách request
+# Giãn cách request
 MIN_REQUEST_INTERVAL_SECONDS = 1.5
 REQUEST_INTERVAL_JITTER_SECONDS = 1.0
 # Mức sàn lưu trong Redis nằm trên MIN_REQUEST_INTERVAL_SECONDS, tăng lên khi
@@ -105,7 +105,7 @@ REQUEST_INTERVAL_JITTER_SECONDS = 1.0
 THROTTLE_REDIS_KEY_TMPL = "tiktok:adaptive_interval:{device_id}"
 ADAPTIVE_INTERVAL_MAX_SECONDS = 15.0
 
-# --- Thử lại/backoff
+# Thử lại/backoff
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 # Cùng lý do như RETRY_BACKOFF_JITTER_SECONDS trong constants/facebook.py.

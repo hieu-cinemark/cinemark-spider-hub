@@ -26,21 +26,17 @@ _SQL_NOW_PLUS = "strftime('%Y-%m-%dT%H:%M:%f000+00:00', 'now', '+' || {minutes} 
 _COOLDOWN_MAX_EXPONENT = 20
 _KEY_MATCH = "(lower(coalesce(email, '')) = lower(?) OR lower(account_id) = lower(?))"
 
-
 def _acct(row: dict[str, Any]) -> dict[str, str]:
     from social_crawler.db.accounts import account_dict
 
     return account_dict(row)
-
 
 def _proxy(row: dict[str, Any]) -> dict[str, Any]:
     from social_crawler.db.proxies import proxy_row
 
     return proxy_row({**row, "login_use_proxy": bool(row.get("login_use_proxy"))})
 
-
-# --- tài khoản: đọc ------------------------------------------------------------------------------------------------
-
+# tài khoản: đọc
 
 def nurture_only_accounts(platform: str) -> dict[str, str | None]:
     try:
@@ -52,7 +48,6 @@ def nurture_only_accounts(platform: str) -> dict[str, str | None]:
         logger.error("db_nurture_only_accounts_failed", platform=platform, error=exc)
         return {}
     return {row["account_id"]: row["email"] for row in rows}
-
 
 def get_accounts(platform: str) -> list[dict[str, str]]:
     try:
@@ -66,7 +61,6 @@ def get_accounts(platform: str) -> list[dict[str, str]]:
         logger.error("db_get_accounts_failed", platform=platform, error=exc)
         return []
     return [_acct(row) for row in rows]
-
 
 def is_account_usable(platform: str, key: str) -> bool:
     try:
@@ -85,7 +79,6 @@ def is_account_usable(platform: str, key: str) -> bool:
         bool(row["enabled"]) and row["status"] != "checkpoint" and (platform == "facebook" or not row["nurture_only"])
     )
 
-
 def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict[str, str]]:
     try:
         rows = d1.query(
@@ -98,7 +91,6 @@ def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict
         logger.error("db_list_enabled_accounts_failed", platform=platform, error=exc)
         return []
     return [_acct(row) for row in rows]
-
 
 def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, str]]:
     guard = (
@@ -118,7 +110,6 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, s
         return []
     return [_acct(row) for row in rows]
 
-
 def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
     try:
         rows = d1.query(
@@ -129,7 +120,6 @@ def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
         logger.error("db_accounts_created_since_failed", platform=platform, error=exc)
         return {}
     return {row["account_id"]: row["email"] for row in rows}
-
 
 def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str, str] | None:
     """LRU + giữ chỗ trong MỘT câu UPDATE (xem docstring module)."""
@@ -149,7 +139,6 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str
         return None
     return _acct(rows[0]) if rows else None
 
-
 def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
     try:
         rows = d1.query(
@@ -159,7 +148,6 @@ def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
         logger.error("db_get_account_by_row_id_failed", platform=platform, row_id=row_id, error=exc)
         return None
     return _acct(rows[0]) if rows else None
-
 
 def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
     try:
@@ -172,7 +160,6 @@ def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
         return None
     return _acct(rows[0]) if rows else None
 
-
 def get_account_pk(platform: str, needle: str) -> int | None:
     try:
         rows = d1.query(
@@ -183,7 +170,6 @@ def get_account_pk(platform: str, needle: str) -> int | None:
         logger.error("db_get_account_pk_failed", platform=platform, error=exc)
         return None
     return int(rows[0]["id"]) if rows else None
-
 
 def session_setup_blocked(platform: str, needle: str) -> bool:
     try:
@@ -198,7 +184,6 @@ def session_setup_blocked(platform: str, needle: str) -> bool:
         return True
     return bool(rows)
 
-
 def has_enabled_accounts(platform: str) -> bool:
     try:
         rows = d1.query(
@@ -209,9 +194,7 @@ def has_enabled_accounts(platform: str) -> bool:
         return False
     return bool(rows)
 
-
-# --- tài khoản: ghi ------------------------------------------------------------------------------------------------
-
+# tài khoản: ghi
 
 def rest_account_until(platform: str, needle: str, until: Any) -> bool:
     try:
@@ -224,7 +207,6 @@ def rest_account_until(platform: str, needle: str, until: Any) -> bool:
         return False
     return bool(rows)
 
-
 def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
     try:
         rows = d1.query(
@@ -235,7 +217,6 @@ def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
         logger.error("db_update_account_cookie_failed", platform=platform, row_id=row_id, error=exc)
         return False
     return bool(rows)
-
 
 def reactivate_account(platform: str, account_id: str) -> bool | None:
     """True/False = có/không có dòng khớp; None = lỗi D1 (đã log)."""
@@ -249,7 +230,6 @@ def reactivate_account(platform: str, account_id: str) -> bool | None:
         logger.error("db_reactivate_account_failed", platform=platform, account_id=account_id, error=exc)
         return None
     return bool(rows)
-
 
 def update_tiktok_identity(row_id: int, *, device_id: str, odin_id: str, cookie: str, lookup_key: str | None) -> bool:
     try:
@@ -268,7 +248,6 @@ def update_tiktok_identity(row_id: int, *, device_id: str, odin_id: str, cookie:
         logger.error("db_update_tiktok_identity_failed", row_id=row_id, error=exc)
         return False
     return True
-
 
 def record_account_outcome(
     platform: str, account_id: str, *, success: bool, hard_failure: bool, note: str | None
@@ -308,7 +287,6 @@ def record_account_outcome(
         )
     return None
 
-
 def record_cookie_check(platform: str, account_id: str, *, status: str, note: str | None) -> bool:
     try:
         d1.query(
@@ -323,7 +301,6 @@ def record_cookie_check(platform: str, account_id: str, *, status: str, note: st
         return False
     return True
 
-
 def disable_account(platform: str, account_id: str, reason: str, note: str | None) -> bool:
     try:
         d1.query(
@@ -335,9 +312,7 @@ def disable_account(platform: str, account_id: str, reason: str, note: str | Non
         return False
     return True
 
-
-# --- proxy ---------------------------------------------------------------------------------------------------------
-
+# proxy
 
 def list_proxies(platform: str) -> list[dict[str, Any]]:
     try:
@@ -350,7 +325,6 @@ def list_proxies(platform: str) -> list[dict[str, Any]]:
         logger.error("db_list_proxies_failed", platform=platform, error=exc)
         return []
     return [_proxy(row) for row in rows]
-
 
 def claim_proxy(platform: str) -> dict[str, Any] | None:
     try:
@@ -365,7 +339,6 @@ def claim_proxy(platform: str) -> dict[str, Any] | None:
         logger.error("db_claim_proxy_failed", platform=platform, error=exc)
         return None
     return _proxy(rows[0]) if rows else None
-
 
 def list_proxies_without_meta_accounts() -> list[dict[str, Any]]:
     try:
@@ -382,7 +355,6 @@ def list_proxies_without_meta_accounts() -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
-
 def list_public_page_proxies() -> list[dict[str, Any]]:
     try:
         rows = d1.query(
@@ -396,7 +368,6 @@ def list_public_page_proxies() -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
-
 def provider_key_for_proxy_url(proxy_url: str) -> str | None:
     try:
         rows = d1.query(
@@ -408,7 +379,6 @@ def provider_key_for_proxy_url(proxy_url: str) -> str | None:
         return None
     return rows[0]["provider_key"] if rows else None
 
-
 def proxy_row_for_url(proxy_url: str) -> dict[str, Any] | None:
     try:
         rows = d1.query(
@@ -418,7 +388,6 @@ def proxy_row_for_url(proxy_url: str) -> dict[str, Any] | None:
         logger.error("db_proxy_row_for_url_failed", proxy_url=proxy_url, error=exc)
         return None
     return _proxy(rows[0]) if rows else None
-
 
 def list_proxies_by_provider(provider_key: str) -> list[dict[str, Any]]:
     try:
@@ -430,7 +399,6 @@ def list_proxies_by_provider(provider_key: str) -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
-
 def platform_has_any_proxy(platform: str) -> bool:
     try:
         rows = d1.query("SELECT 1 AS found FROM platform_proxies WHERE platform = ? LIMIT 1", [platform])
@@ -439,7 +407,6 @@ def platform_has_any_proxy(platform: str) -> bool:
         return False
     return bool(rows)
 
-
 def proxy_failures(platform: str, proxy_url: str) -> int | None:
     """consecutive_failures hiện tại của một proxy (None = không có dòng) - để log "proxy_recovered"."""
     rows = d1.query(
@@ -447,14 +414,12 @@ def proxy_failures(platform: str, proxy_url: str) -> int | None:
     )
     return int(rows[0]["consecutive_failures"]) if rows else None
 
-
 def record_proxy_success(platform: str, proxy_url: str) -> None:
     d1.query(
         "UPDATE platform_proxies SET status = 'active', consecutive_failures = 0, cooldown_until = NULL "
         "WHERE platform = ? AND proxy_url = ?",
         [platform, proxy_url],
     )
-
 
 def record_proxy_failure(
     platform: str, proxy_url: str, base_minutes: float, max_minutes: float
@@ -468,10 +433,8 @@ def record_proxy_failure(
     )
     return rows[0] if rows else None
 
-
 def mark_proxy_used(proxy_id: int) -> None:
     d1.query("UPDATE platform_proxies SET last_used_at = ? WHERE id = ?", [d1.iso(), proxy_id])
-
 
 def lease_candidates(platform: str) -> list[dict[str, Any]]:
     rows = d1.query(
@@ -480,7 +443,6 @@ def lease_candidates(platform: str) -> list[dict[str, Any]]:
         [platform, d1.iso()],
     )
     return [{**row, "login_use_proxy": bool(row["login_use_proxy"])} for row in rows]
-
 
 def public_proxy_row(proxy_id: int) -> tuple[dict[str, Any] | None, bool]:
     """(dòng proxy đang bật hoặc None, có phải đường ra của tài khoản Meta không)."""
@@ -493,30 +455,24 @@ def public_proxy_row(proxy_id: int) -> tuple[dict[str, Any] | None, bool]:
     )
     return rows[0], bool(meta)
 
-
-# --- nguồn proxy ---------------------------------------------------------------------------------------------------
-
+# nguồn proxy
 
 def get_provider_row(key: str) -> dict[str, Any] | None:
     rows = d1.query("SELECT key, api_url, token FROM proxy_providers WHERE key = ?", [key])
     return rows[0] if rows else None
-
 
 def record_provider_use(key: str, status: str) -> None:
     d1.query(
         "UPDATE proxy_providers SET last_used_at = ?, last_status = ? WHERE key = ?", [d1.iso(), status[:300], key]
     )
 
-
-# --- sự kiện tài khoản ---------------------------------------------------------------------------------------------
-
+# sự kiện tài khoản
 
 def record_event(platform: str, key: str, event: str, details: dict[str, Any]) -> None:
     d1.query(
         "INSERT INTO account_events (at, platform, account_key, event, details) VALUES (?, ?, ?, ?, ?)",
         [d1.iso(), platform, key, event, json.dumps(details, default=str, ensure_ascii=False)],
     )
-
 
 def timeline(platform: str, keys: list[str], limit: int) -> list[dict[str, Any]]:
     rows = d1.query(

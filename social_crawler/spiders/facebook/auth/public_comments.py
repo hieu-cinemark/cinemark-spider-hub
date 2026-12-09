@@ -34,34 +34,26 @@ PROVIDERS = {
     "__relay_internal__pv__IsWorkUserrelayprovider": False,
 }
 
-
 class PublicCommentsError(RuntimeError):
     pass
-
 
 class PublicTemporaryError(PublicCommentsError):
     pass
 
-
 class PublicQueryStale(PublicCommentsError):
     pass
-
 
 class PublicSchemaChanged(PublicCommentsError):
     pass
 
-
 class PublicAccessUnavailable(PublicCommentsError):
     pass
-
 
 class PublicNodeMissing(PublicAccessUnavailable):
     """GraphQL trả `node: null`: id hỏi không trỏ tới bài nào khách xem được (bài riêng tư, hoặc feedback id sai)."""
 
-
 class PublicRateLimited(PublicAccessUnavailable):
     """GraphQL trả HTTP 200 kèm lỗi 1675004 "Rate limit exceeded": IP proxy bị Facebook giới hạn."""
-
 
 def public_mode(request: dict) -> bool:
     # Job cũ vẫn là job chỉ định tài khoản. Không bao giờ biến phiên đăng nhập đã chết thành ẩn danh.
@@ -70,7 +62,6 @@ def public_mode(request: dict) -> bool:
         and request.get("type") == "comments"
         and request.get("access_mode") == "anonymous"
     )
-
 
 def numeric_post_id(value: str) -> str:
     value = str(value)
@@ -81,13 +72,10 @@ def numeric_post_id(value: str) -> str:
         return parts[1]
     raise PublicCommentsError("Anonymous comments require the numeric post ID recorded in the database")
 
-
-# ---------------------------------------------------------------------------------------------------------------------
 # Feedback id thật của bài (02/12/2026). Từ ~06/11 Facebook không còn nhận id ghép base64("feedback:<số bài>") - truy vấn
 # trả `node: null` cho mọi bài, bình luận ngừng về suốt gần 4 tuần. Id đúng nay dạng base64("feedback:pfbid...") và
 # khác cả pfbid trên URL, nên phải đọc từ trang bài (HTML khách xem được có sẵn nó). Đã kiểm 02/12 với bài rapphim.vn:
 # id lấy từ HTML cho đúng danh sách bình luận như thư viện XD-MHLOO/facebook-gql-scraper (MIT) lấy qua GraphQL.
-# ---------------------------------------------------------------------------------------------------------------------
 FEEDBACK_CACHE_TTL_SECONDS = 30 * 86400
 MAX_FEEDBACK_CANDIDATES = 3
 _FEEDBACK_TOKEN = re.compile(r'"(ZmVlZGJhY2s6[A-Za-z0-9+/=]+)"')
@@ -96,20 +84,16 @@ HTML_HEADERS = {
     "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-
 def legacy_feedback_id(post_id: str) -> str:
     """Id ghép kiểu cũ - chỉ còn là phương án cuối khi không đọc được trang bài."""
     return base64.b64encode(f"feedback:{numeric_post_id(post_id)}".encode()).decode()
 
-
 def feedback_cache_key(post_id: str) -> str:
     return f"facebook:public_comments:feedback:{numeric_post_id(post_id)}"
-
 
 def post_page_url(post_url: str) -> str:
     """URL trang bài cho khách: đưa web./m./mbasic. về www. (cùng nội dung, ít bị chuyển hướng đăng nhập hơn)."""
     return re.sub(r"^https?://(?:web|m|mbasic)\.facebook\.com", "https://www.facebook.com", str(post_url).strip())
-
 
 def feedback_candidates(html: str, post_id: str, limit: int = MAX_FEEDBACK_CANDIDATES) -> list[str]:
     """Các feedback id trong HTML trang bài, đúng thứ tự thử: id nằm cạnh `"post_id":"<số bài>"` trước (chính là bài),
@@ -124,7 +108,6 @@ def feedback_candidates(html: str, post_id: str, limit: int = MAX_FEEDBACK_CANDI
         window = html[max(0, match.start() - 1500) : match.end() + 1500]
         (near if marker in window else rest).append(token)
     return (near + rest)[:limit]
-
 
 def payload(kind, identifier, doc_id, cursor=None, expansion_token=None):
     variables = {
@@ -162,7 +145,6 @@ def payload(kind, identifier, doc_id, cursor=None, expansion_token=None):
         "doc_id": doc_id,
         "variables": json.dumps(variables, separators=(",", ":")),
     }
-
 
 def parse_page(text, kind):
     """Đọc một phản hồi GraphQL công khai của bình luận (`kind` = "comments" hoặc "replies") và trả `(nodes,
@@ -217,12 +199,10 @@ def parse_page(text, kind):
         nodes.append(edge["node"])
     return nodes, info
 
-
 # Chạy song song nhiều proxy (02/12/2026): setting `public_comments_proxy_ids` = "42,43" -> vòng Kafka chuyển job sang hàng đợi
 # Redis này, mỗi proxy một worker (consumer/queues.run_public_comments_worker). Rỗng = một proxy `public_comments_proxy_id` như cũ.
 PUBLIC_COMMENTS_QUEUE_KEY = "crawl_public_comments:facebook"
 MAX_PUBLIC_COMMENT_WORKERS = 8
-
 
 def public_comment_proxy_ids() -> list[int]:
     """Id các proxy chạy song song cho bình luận công khai, theo thứ tự trong setting; [] = chế độ một proxy cũ (hoặc
@@ -237,7 +217,6 @@ def public_comment_proxy_ids() -> list[int]:
         if part.isascii() and part.isdigit() and int(part) not in ids:
             ids.append(int(part))
     return ids[:MAX_PUBLIC_COMMENT_WORKERS]
-
 
 def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
     """Lý do hiện không job công khai nào chạy được, để worker giữ hàng đợi thay vì làm lỗi từng job."""
@@ -254,7 +233,6 @@ def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
     if int(cache.get(f"{scope}:requests:{day}") or 0) >= int(get_setting("public_comments_daily_cap")):
         return "daily_budget"
     return None
-
 
 class PublicCommentsClient:
     """Client HTTP ẩn danh (curl_cffi) đọc bình luận/reply công khai của bài Facebook qua MỘT proxy `public` ghim bằng
@@ -435,7 +413,6 @@ class PublicCommentsClient:
     def replies(self, feedback_id, expansion_token, cursor=None):
         return self.page("replies", feedback_id, cursor, expansion_token)
 
-
 def main():
     """Điểm vào dòng lệnh kiểm tra tay: lấy thử MỘT trang bình luận ẩn danh của `--post-id` (và một trang reply với
     `--check-replies`), in kết quả JSON; không gửi dữ liệu lên Kafka và không dùng tài khoản."""
@@ -485,7 +462,6 @@ def main():
     finally:
         if client:
             client.close()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

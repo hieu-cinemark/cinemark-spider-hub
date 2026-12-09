@@ -14,7 +14,6 @@ from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
 from social_crawler.spiders.common.comet_graphql_client import CometGraphQLClient
 from tests.support import cfg
 
-
 class FakeCache:
     def __init__(self):
         self.data = {}
@@ -35,19 +34,15 @@ class FakeCache:
     def expire(self, key, ttl):
         pass
 
-
 TODAY = date(2026, 10, 27)
 
-
-# --- search_budget --------------------------------------------------------------------------------
-
+# search_budget
 
 def test_shares_split_the_daily_cap(monkeypatch):
     cfg("fb_daily_request_cap", 500)
     cfg("fb_fresh_share", 0.4)
     assert search_budget.share_cap("fresh") == 200
     assert search_budget.share_cap("deep") == 300
-
 
 def test_count_request_tracks_total_share_and_hour(monkeypatch):
     cfg("fb_daily_request_cap", 500)
@@ -61,7 +56,6 @@ def test_count_request_tracks_total_share_and_hour(monkeypatch):
     assert search_budget.used_share("a@x", "fresh", cache) == 0
     assert search_budget.used_this_hour("facebook", "a@x", cache) == 4
 
-
 def test_share_available_does_not_rest_the_account(monkeypatch):
     cfg("fb_daily_request_cap", 10)
     cfg("fb_fresh_share", 0.4)
@@ -73,7 +67,6 @@ def test_share_available_does_not_rest_the_account(monkeypatch):
     assert search_budget.share_available("deep", cache, "a@x")
     assert search_budget.share_available(None, cache, "a@x")
 
-
 def test_hour_cap_reached(monkeypatch):
     cfg("fb_hourly_request_cap", 2)
     cache = FakeCache()
@@ -83,13 +76,10 @@ def test_hour_cap_reached(monkeypatch):
     assert search_budget.hour_cap_reached("facebook", "a@x", cache)
     assert not search_budget.hour_cap_reached("facebook", None, cache)
 
-
-# --- deep_cursor ----------------------------------------------------------------------------------
-
+# deep_cursor
 
 def _no_resweep(monkeypatch):
     monkeypatch.setattr(deep_cursor, "resweep_due", lambda state, keyword_id, today: False)
-
 
 def test_backfill_starts_after_the_recent_resweep_range(monkeypatch):
     _no_resweep(monkeypatch)
@@ -98,7 +88,6 @@ def test_backfill_starts_after_the_recent_resweep_range(monkeypatch):
     assert job["end"] == TODAY - timedelta(days=deep_cursor.RESWEEP_DAYS)
     assert (job["end"] - job["start"]).days + 1 == deep_cursor.WINDOW_DAYS * deep_cursor.WINDOWS_PER_JOB
 
-
 def test_backfill_walks_back_and_never_repeats_a_window(monkeypatch):
     _no_resweep(monkeypatch)
     cache = FakeCache()
@@ -106,7 +95,6 @@ def test_backfill_walks_back_and_never_repeats_a_window(monkeypatch):
     deep_cursor.window_done("kw_1", first["start"], "2026-10-23", matched=5, cache=cache)
     second = deep_cursor.next_job("kw_1", "2026-10-23", TODAY, cache)
     assert second["end"] == first["start"] - timedelta(days=1)
-
 
 def test_done_after_consecutive_empty_windows(monkeypatch):
     _no_resweep(monkeypatch)
@@ -117,13 +105,11 @@ def test_done_after_consecutive_empty_windows(monkeypatch):
     assert state["done"]
     assert deep_cursor.next_job("kw_1", "2026-10-23", TODAY, cache) is None
 
-
 def test_matched_window_resets_the_empty_streak(monkeypatch):
     cache = FakeCache()
     deep_cursor.window_done("kw_1", TODAY - timedelta(days=30), "2026-10-23", matched=0, cache=cache)
     state = deep_cursor.window_done("kw_1", TODAY - timedelta(days=37), "2026-10-23", matched=2, cache=cache)
     assert state["empty"] == 0 and not state["done"]
-
 
 def test_done_at_the_floor(monkeypatch):
     _no_resweep(monkeypatch)
@@ -133,7 +119,6 @@ def test_done_at_the_floor(monkeypatch):
     state = deep_cursor.window_done("kw_1", floor, "2026-10-23", matched=9, cache=cache)
     assert state["done"]
 
-
 def test_backfill_job_is_clamped_to_the_floor(monkeypatch):
     _no_resweep(monkeypatch)
     cache = FakeCache()
@@ -141,7 +126,6 @@ def test_backfill_job_is_clamped_to_the_floor(monkeypatch):
     cache.set("fb_deep:kw_1", {"oldest": (floor + timedelta(days=3)).isoformat()})
     job = deep_cursor.next_job("kw_1", "2026-10-23", TODAY, cache)
     assert job["start"] == floor
-
 
 def test_resweep_due_weekly_even_when_done():
     cache = FakeCache()
@@ -151,7 +135,6 @@ def test_resweep_due_weekly_even_when_done():
     deep_cursor.resweep_done("kw_1", TODAY, cache)
     assert deep_cursor.next_job("kw_1", "2026-10-23", TODAY, cache) is None
 
-
 def test_first_resweep_is_spread_over_the_week():
     due_days = [
         deep_cursor.resweep_due({}, "kw_1", TODAY + timedelta(days=offset))
@@ -159,14 +142,11 @@ def test_first_resweep_is_spread_over_the_week():
     ]
     assert due_days.count(True) == 1
 
-
-# --- tham số job theo lane ------------------------------------------------------------------------
-
+# tham số job theo lane
 
 def _arg(args, name):
     values = [args[i + 1].split("=", 1)[1] for i in range(len(args) - 1) if args[i + 1].startswith(f"{name}=")]
     return values[-1] if values else None
-
 
 def test_fresh_lane_args():
     """28/10/2026: lượt theo lịch quét theo cửa sổ ngày, không lọc "gần đây"."""
@@ -175,7 +155,6 @@ def test_fresh_lane_args():
     assert _arg(args, "recent_post") is None
     # Mọi lượt quét đủ 60 ngày theo cửa sổ (DAILY_SWEEP_DAYS mặc định 0).
     assert _arg(args, "sweep_days") == str(search_job.DEFAULT_SWEEP_DAYS)
-
 
 def test_deep_lane_args_follow_the_cursor(monkeypatch):
     job = {"kind": "backfill", "start": date(2026, 9, 1), "end": date(2026, 9, 14)}
@@ -189,7 +168,6 @@ def test_deep_lane_args_follow_the_cursor(monkeypatch):
     assert _arg(args, "released_at") == "2026-10-23"
     assert _arg(args, "videos_pages") == "0"
 
-
 def test_resweep_keeps_the_videos_tab(monkeypatch):
     job = {"kind": "resweep", "start": date(2026, 10, 14), "end": date(2026, 10, 27)}
     monkeypatch.setattr(deep_cursor, "next_job", lambda keyword_id, released_at: job)
@@ -197,12 +175,10 @@ def test_resweep_keeps_the_videos_tab(monkeypatch):
     assert _arg(args, "deep_kind") == "resweep"
     assert _arg(args, "videos_pages") is None
 
-
 def test_deep_job_skipped_when_keyword_exhausted(monkeypatch):
     monkeypatch.setattr(deep_cursor, "next_job", lambda keyword_id, released_at: None)
     with pytest.raises(CrawlJobSkipped):
         search_job._facebook_lane_args({"lane": "deep", "keyword_id": "kw_1"})
-
 
 def test_stale_threshold_depends_on_lane(monkeypatch):
     now_ms = time.time() * 1000
@@ -211,9 +187,7 @@ def test_stale_threshold_depends_on_lane(monkeypatch):
     assert not gates.stale_facebook_job("facebook", {"lane": "fresh"}, two_and_half_hours_ago)
     assert not gates.stale_facebook_job("facebook", {}, two_and_half_hours_ago)
 
-
-# --- giới hạn trong client ------------------------------------------------------------------------
-
+# giới hạn trong client
 
 def _client(platform: str, cache: FakeCache) -> CometGraphQLClient:
     client = CometGraphQLClient.__new__(CometGraphQLClient)
@@ -221,7 +195,6 @@ def _client(platform: str, cache: FakeCache) -> CometGraphQLClient:
     client._account = "a@x"
     client._redis = cache
     return client
-
 
 def test_client_stops_when_its_share_is_used_up(monkeypatch):
     cfg("fb_daily_request_cap", 10)
@@ -235,7 +208,6 @@ def test_client_stops_when_its_share_is_used_up(monkeypatch):
     # share_hard_cap(fresh) = int(4 * 1.2) = 4 -> request thứ 5 bị chặn
     assert search_budget.used_share("a@x", "fresh", client._redis) == 5
 
-
 def test_client_stops_at_the_hourly_cap(monkeypatch):
     cfg("fb_daily_request_cap", 500)
     cfg("fb_hourly_request_cap", 5)
@@ -244,7 +216,6 @@ def test_client_stops_at_the_hourly_cap(monkeypatch):
         for _ in range(10):
             client._count_request()
     assert search_budget.used_this_hour("facebook", "a@x", client._redis) == 7
-
 
 def test_threads_counts_hourly_but_only_enforces_when_asked(monkeypatch):
     cfg("threads_hourly_request_cap", 2)
@@ -255,7 +226,6 @@ def test_threads_counts_hourly_but_only_enforces_when_asked(monkeypatch):
     client.enforce_hourly_cap = True
     with pytest.raises(RequestBudgetExceeded):
         client._count_request()
-
 
 def test_checkpoint_payload_is_not_an_empty_page():
     """27/10/2026: tài khoản bị khoá trả HTTP 200 + body này - trước đó bị coi là trang 0 kết quả."""
@@ -272,9 +242,7 @@ def test_checkpoint_payload_is_not_an_empty_page():
     assert not is_checkpoint_response({"error": 1357001})
     assert not is_checkpoint_response({"data": {"serpResponse": {}}})
 
-
-# --- tài khoản mới: hạn mức tăng dần ------------------------------------------------------------
-
+# tài khoản mới: hạn mức tăng dần
 
 def test_new_account_ramp(monkeypatch):
     from datetime import datetime
@@ -291,7 +259,6 @@ def test_new_account_ramp(monkeypatch):
     assert search_budget.ramp_factor("new@x", cache, day1 + timedelta(days=2)) == 0.7
     assert search_budget.ramp_factor("new@x", cache, day1 + timedelta(days=3)) == 1.0
 
-
 def test_ramp_limits_the_share_of_a_new_account(monkeypatch):
     cfg("fb_daily_request_cap", 500)
     cfg("fb_fresh_share", 0.4)
@@ -306,7 +273,6 @@ def test_ramp_limits_the_share_of_a_new_account(monkeypatch):
     for _ in range(40):
         search_budget.count_request("old@x", cache, "fresh")
     assert search_budget.share_available("fresh", cache, "old@x")
-
 
 def test_fresh_share_opens_per_fresh_round_and_deep_per_hour(monkeypatch):
     """28/10/2026: lượt bài mới 09h/15h/21h trước đó không có phần mới (mở theo buổi) - mọi job bị bỏ qua."""
@@ -328,7 +294,6 @@ def test_fresh_share_opens_per_fresh_round_and_deep_per_hour(monkeypatch):
     assert search_budget.share_allowed_now("deep", at("06:30")) == 18  # 300 / 17
     assert search_budget.share_allowed_now("deep", at("22:10")) == 300
     assert search_budget.allowed_now(at("06:05")) == 500  # tổng không chia theo buổi khi đã chia phần
-
 
 def test_keyword_skipped_after_20_pages_without_new_posts_across_windows(monkeypatch):
     """28/10/2026: 20 trang liên tiếp không có bài mới (cộng dồn qua các khoảng ngày) -> bỏ cả từ khoá."""
@@ -364,7 +329,6 @@ def test_keyword_skipped_after_20_pages_without_new_posts_across_windows(monkeyp
     assert spider._keyword_exhausted
     assert pages_served["n"] == 20  # 15 trang khoảng đầu + 5 trang khoảng sau, không hơn
 
-
 def test_lane_without_account_yields_its_partitions_until_one_frees(monkeypatch):
     """28/10/2026: 2 làn, 1 tài khoản -> làn thừa rút khỏi group (không bỏ qua job của partition nó), rồi quay lại."""
     import asyncio
@@ -390,7 +354,6 @@ def test_lane_without_account_yields_its_partitions_until_one_frees(monkeypatch)
         lanes.set_current_lane(None)
     assert calls == ["unsubscribe", ("subscribe", (loop.CRAWL_REQUESTS_TOPIC,))]
 
-
 def test_lane_zero_yields_while_another_lane_holds_the_account(monkeypatch):
     import asyncio
 
@@ -415,7 +378,6 @@ def test_lane_zero_yields_while_another_lane_holds_the_account(monkeypatch):
     finally:
         lanes.set_current_lane(None)
     assert calls == ["unsubscribe", "subscribe"]
-
 
 def test_lane_zero_stays_when_no_lane_has_an_account(monkeypatch):
     import asyncio

@@ -19,7 +19,6 @@ import pytest
 
 from social_crawler.core import fingerprint
 
-
 def _capture_headers(impersonate: str, *, method: str = "GET", headers: dict[str, str] | None = None) -> dict[str, str]:
     """Header mà curl_cffi thật sự gửi đi khi impersonate=impersonate (và header override
     nếu có - mô phỏng đúng cách client replay gửi request)."""
@@ -57,13 +56,11 @@ def _capture_headers(impersonate: str, *, method: str = "GET", headers: dict[str
         server.server_close()
     return captured
 
-
 @pytest.fixture(scope="module")
 def curl_headers() -> dict[str, str]:
     """Header thô của curl_cffi, KHÔNG override - để thấy được cái curl_cffi tự gửi
     (ví dụ accept-language mặc định là en-US, khác locale của trình duyệt)."""
     return _capture_headers(fingerprint.CURL_CFFI_IMPERSONATE_TARGET)
-
 
 @pytest.fixture(scope="module")
 def replay_headers() -> dict[str, str]:
@@ -85,7 +82,6 @@ def replay_headers() -> dict[str, str]:
         headers=cache["headers"],
     )
 
-
 def test_impersonate_target_exists_in_installed_curl_cffi() -> None:
     """Target trong fingerprint.py phải có thật trong bản curl_cffi đang cài - nếu không,
     mọi request sẽ ném lỗi lúc chạy chứ không phải lúc test."""
@@ -93,19 +89,16 @@ def test_impersonate_target_exists_in_installed_curl_cffi() -> None:
 
     assert fingerprint.CURL_CFFI_IMPERSONATE_TARGET in set(BrowserTypeLiteral.__args__)
 
-
 def test_browser_ua_matches_curl_cffi_user_agent(curl_headers: dict[str, str]) -> None:
     """UA mà trình duyệt khai phải BẰNG UA mà curl_cffi gửi - lệch là trình duyệt nói dối
     phiên bản của chính nó (Chrome 146 trong khi browser thật là 151)."""
     assert curl_headers["user-agent"] == fingerprint.BROWSER_UA
-
 
 def test_client_hints_match_curl_cffi(curl_headers: dict[str, str]) -> None:
     """sec-ch-ua mà trình duyệt khai (qua CDP) phải bằng đúng thứ curl_cffi gửi."""
     assert curl_headers["sec-ch-ua"] == fingerprint.SEC_CH_UA
     assert curl_headers["sec-ch-ua-mobile"] == "?0"
     assert curl_headers["sec-ch-ua-platform"] == '"macOS"'
-
 
 def test_ua_override_carries_the_same_client_hints(curl_headers: dict[str, str]) -> None:
     """Payload CDP của trình duyệt phải mang đúng bộ Client Hints mà đường replay gửi -
@@ -116,19 +109,16 @@ def test_ua_override_carries_the_same_client_hints(curl_headers: dict[str, str])
     rebuilt = ", ".join(f'"{b["brand"]}";v="{b["version"]}"' for b in brands)
     assert rebuilt == curl_headers["sec-ch-ua"]
 
-
 def test_ua_override_rejects_non_chrome() -> None:
     assert (
         fingerprint.build_ua_override("Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0") is None
     )
-
 
 def test_accept_language_is_vietnamese_for_replay() -> None:
     """Đường replay phải gửi cùng locale với browser (vi-VN), không phải en-US mặc định
     của curl_cffi. Giá trị phải đúng bằng giá trị trình duyệt thật gửi (chỉ "vi-VN",
     không phải chuỗi nhiều thành phần)."""
     assert fingerprint.ACCEPT_LANGUAGE == "vi-VN"
-
 
 def test_jazoest_matches_lsd_checksum() -> None:
     """jazoest là checksum của lsd: "2" + tổng mã ord. Sai công thức là body bị sửa tay.
@@ -142,7 +132,6 @@ def test_jazoest_matches_lsd_checksum() -> None:
     # Và công thức tổng quát.
     lsd = "AVq1-Z9_2s"
     assert _jazoest(lsd) == "2" + str(sum(ord(c) for c in lsd))
-
 
 def test_session_counters_advance_and_keep_jazoest_in_sync() -> None:
     """__req phải TĂNG mỗi request (không đứng yên), và jazoest phải luôn khớp lsd."""
@@ -162,7 +151,6 @@ def test_session_counters_advance_and_keep_jazoest_in_sync() -> None:
     assert body["__req"] == "10"
     assert body["jazoest"] == "stale"
 
-
 def test_req_counter_starts_at_captured_value_and_increases() -> None:
     """Bộ đếm __req phải bắt đầu từ giá trị bootstrap bắt được (không nhảy về 0 - phiên mà
     __req tụt về 0 trông như tab mới) và tăng đúng +1 mỗi request.
@@ -179,7 +167,6 @@ def test_req_counter_starts_at_captured_value_and_increases() -> None:
     values = [client._next_req_counter() for _ in range(8)]
     assert values == [43, 44, 45, 46, 47, 48, 49, 50]
 
-
 def test_req_counter_falls_back_when_cache_has_no_req() -> None:
     from social_crawler.spiders.common.comet_graphql_client import CometGraphQLClient
 
@@ -188,7 +175,6 @@ def test_req_counter_falls_back_when_cache_has_no_req() -> None:
     assert client._initial_req_counter() == 1
     client._cache = {"body_static": {"__req": "khong-phai-so"}}
     assert client._initial_req_counter() == 1
-
 
 def test_legacy_cache_fingerprint_is_normalized() -> None:
     """Cache token bắt từ trước khi nâng phiên bản vẫn mang UA/Client Hints của Chrome 146.
@@ -221,7 +207,6 @@ def test_legacy_cache_fingerprint_is_normalized() -> None:
     # Bản gốc trong Redis không bị sửa tại chỗ.
     assert legacy["headers"]["user-agent"].endswith("Chrome/146.0.0.0 Safari/537.36")
 
-
 def test_replay_headers_match_a_real_browser_session(replay_headers: dict[str, str]) -> None:
     """Header mà đường replay gửi phải khớp từng cái với header mà trình duyệt thật
     gửi - cùng một phiên mà hai bộ client hints khác nhau thì Facebook thấy ngay.
@@ -241,16 +226,13 @@ def test_replay_headers_match_a_real_browser_session(replay_headers: dict[str, s
     for header, value in expected.items():
         assert replay_headers.get(header) == value, f"{header} lech: {replay_headers.get(header)!r} != {value!r}"
 
-
 def test_curl_cffi_default_accept_language_would_have_leaked(curl_headers: dict[str, str]) -> None:
     """Bảo đảm lý do phải override accept-language là có thật: nếu không override,
     curl_cffi gửi en-US - lệch locale với trình duyệt (vi-VN)."""
     assert curl_headers.get("accept-language") != fingerprint.ACCEPT_LANGUAGE
     assert curl_headers.get("accept-language", "").startswith("en-US")
 
-
-# --- Hồ sơ thiết bị RIÊNG cho từng tài khoản ------------------------------------------------
-
+# Hồ sơ thiết bị RIÊNG cho từng tài khoản
 
 def test_device_profile_is_deterministic() -> None:
     """Cùng một tài khoản phải luôn ra CÙNG một hồ sơ - Facebook tin một dấu vân tay
@@ -259,7 +241,6 @@ def test_device_profile_is_deterministic() -> None:
     first = fingerprint.device_profile("nguyen.van.a@example.com")
     second = fingerprint.device_profile("nguyen.van.a@example.com")
     assert first == second
-
 
 def test_every_device_variant_matches_the_bundled_chromium() -> None:
     """Mọi biến thể phải cùng major với Chromium thật của patchright. CDP chỉ đổi được
@@ -271,7 +252,6 @@ def test_every_device_variant_matches_the_bundled_chromium() -> None:
     for variant in fingerprint._DEVICE_VARIANTS:
         assert re.search(r"chrome(\d+)", variant["target"]).group(1) == str(fingerprint.CHROME_MAJOR), variant
 
-
 def test_device_profile_keeps_the_fingerprint_existing_sessions_were_made_with() -> None:
     """Các phiên đang sống được tạo với BROWSER_UA + build_ua_override(BROWSER_UA). Hồ sơ
     theo tài khoản phải ra đúng bộ đó - lệch một byte là mọi tài khoản đột ngột "đổi máy"
@@ -282,7 +262,6 @@ def test_device_profile_keeps_the_fingerprint_existing_sessions_were_made_with()
         assert profile["sec_ch_ua"] == fingerprint.SEC_CH_UA
         assert profile["sec_ch_ua_full_version_list"] == fingerprint.SEC_CH_UA_FULL_VERSION_LIST
         assert fingerprint.ua_override_for_account(account) == fingerprint.build_ua_override(fingerprint.BROWSER_UA)
-
 
 def test_graphql_replay_sends_fetch_headers_not_navigation_headers() -> None:
     """Request GraphQL replay phải mang header của một fetch() cùng origin như trình duyệt
@@ -301,7 +280,6 @@ def test_graphql_replay_sends_fetch_headers_not_navigation_headers() -> None:
     assert "sec-fetch-user" not in sent
     assert "upgrade-insecure-requests" not in sent
 
-
 def test_every_device_variant_target_exists_in_curl_cffi() -> None:
     """Mỗi target trong bảng hồ sơ phải có thật trong bản curl_cffi đang cài - nếu không,
     request sẽ ném lỗi lúc chạy chứ không phải lúc test."""
@@ -310,7 +288,6 @@ def test_every_device_variant_target_exists_in_curl_cffi() -> None:
     available = set(BrowserTypeLiteral.__args__)
     for variant in fingerprint._DEVICE_VARIANTS:
         assert variant["target"] in available, f"target khong ton tai: {variant['target']}"
-
 
 def test_device_profile_ua_version_matches_its_tls_target() -> None:
     """Version trong UA phải là version của target curl_cffi tương ứng - Facebook đối
@@ -324,7 +301,6 @@ def test_device_profile_ua_version_matches_its_tls_target() -> None:
         target_major = re.search(r"chrome(\d+)", profile["target"]).group(1)
         ua_major = re.search(r"Chrome/(\d+)", profile["user_agent"]).group(1)
         assert ua_major == target_major, f"UA {ua_major} lech target {profile['target']}"
-
 
 def test_browser_and_replay_use_the_same_profile_for_an_account() -> None:
     """Đường trình duyệt và đường replay của CÙNG một tài khoản phải khai cùng một bộ
@@ -347,7 +323,6 @@ def test_browser_and_replay_use_the_same_profile_for_an_account() -> None:
     assert cache["headers"]["user-agent"] == profile["user_agent"]
     assert cache["headers"]["sec-ch-ua"] == profile["sec_ch_ua"]
 
-
 def test_per_account_profile_stays_consistent_over_repeated_calls() -> None:
     """Hồ sơ phải ổn định qua nhiều lần gọi (cache đọc lại, retry, bootstrap lại) -
     Facebook so sánh dấu vân tay giữa các phiên của cùng tài khoản."""
@@ -355,14 +330,12 @@ def test_per_account_profile_stays_consistent_over_repeated_calls() -> None:
     seen = {fingerprint.device_profile(account)["user_agent"] for _ in range(5)}
     assert len(seen) == 1
 
-
-# --- UA riêng của tài khoản (cookie import) ----------------------------------------------------
+# UA riêng của tài khoản (cookie import)
 
 _WIN_UA_151 = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     f"Chrome/{fingerprint.CHROME_MAJOR}.0.0.0 Safari/537.36"
 )
-
 
 @pytest.mark.parametrize(
     "user_agent",
@@ -383,7 +356,6 @@ def test_unusable_custom_ua_falls_back_to_profile_on_both_paths(user_agent: str)
     assert fingerprint.custom_ua_target(user_agent) is None
     assert fingerprint.resolve_ua_override(account, user_agent) == fingerprint.ua_override_for_account(account)
     assert fingerprint.resolve_profile(account, user_agent) == fingerprint.device_profile(account)
-
 
 def test_usable_custom_ua_is_kept_on_both_paths() -> None:
     """UA riêng Chrome CHROME_MAJOR trên Windows: trình duyệt khai nó, replay khai đúng nó
@@ -407,7 +379,6 @@ def test_usable_custom_ua_is_kept_on_both_paths() -> None:
         f'"{b["brand"]}";v="{b["version"]}"' for b in meta["fullVersionList"]
     )
     assert fingerprint.resolve_profile(account, _WIN_UA_151)["target"] == f"chrome{fingerprint.CHROME_MAJOR}"
-
 
 def test_custom_ua_targets_send_the_same_ua_and_hints() -> None:
     """Target curl_cffi chọn cho UA riêng phải tự gửi đúng UA + sec-ch-ua đó - tức TLS của
