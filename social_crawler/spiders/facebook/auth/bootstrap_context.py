@@ -129,7 +129,7 @@ def _get_authenticated_context(
     context_kwargs = {"user_agent": account_user_agent} if account_user_agent else {}
 
     if stored_state is None and account_cookies and not force_manual:
-        quality = assess(account_cookies, extract_user_agent(account_cookies, upgrade=False), (account or {}).get("id"))
+        quality = assess(account_cookies, extract_user_agent(account_cookies), (account or {}).get("id"))
         if not quality.usable:
             account_events.record("facebook", account_key, "cookie_refused", problems=quality.problems, **quality.facts)
             raise RuntimeError(f"Account {account_key!r} cookie refused: {', '.join(quality.problems)}")
