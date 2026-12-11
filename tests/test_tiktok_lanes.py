@@ -26,6 +26,19 @@ class FakeCache:
     def set(self, key, value, ttl_seconds=None):
         self.store[key] = value
 
+    def delete(self, key):
+        self.store.pop(key, None)
+
+    def scan_keys(self, pattern):
+        prefix = pattern.rstrip("*")
+        return [key for key in list(self.store) if key.startswith(prefix)]
+
+    def delete_if_equals(self, key, value):
+        if self.store.get(key) == value:
+            del self.store[key]
+            return True
+        return False
+
 
 ROWS = [{"url": "10.0.0.1:8001"}, {"url": "10.0.0.1:8002"}]
 
@@ -46,12 +59,12 @@ def cache(monkeypatch):
 
 
 def _as_lane(monkeypatch, lane: int) -> None:
-    monkeypatch.setattr(lanes, "TIKTOK_LANES", 2)
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "4")
     lanes.set_worker_lane(lane)
 
 
 def test_single_lane_keeps_every_port_and_claims_nothing(monkeypatch, cache):
-    monkeypatch.setattr(lanes, "TIKTOK_LANES", 1)
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "1")
     assert proxy_provider._lane_candidates(ROWS) == ROWS
     assert cache == {}
 
@@ -83,6 +96,102 @@ def test_lease_returns_none_when_lane_has_no_port(monkeypatch, cache):
     monkeypatch.setattr(proxy_provider, "reset_proxy", lambda *a: resets.append(a) or (True, "1.2.3.4"))
     assert proxy_provider.lease_proxy("tiktok_us") is None
     assert resets == []  # không bao giờ reset IP của port lane khác
+
+
+def test_release_lane_ports_frees_only_own_ports(monkeypatch, cache):
+    _as_lane(monkeypatch, 0)
+    assert proxy_provider._lane_candidates(ROWS) == [ROWS[0]]
+    _as_lane(monkeypatch, 1)
+    assert proxy_provider._lane_candidates(ROWS) == [ROWS[1]]
+    monkeypatch.setattr("social_crawler.db.proxy_settings.get_setting", lambda key: "tiktok_us")
+    monkeypatch.setattr(
+        proxy_provider, "get_provider", lambda key: {"key": key, "api_url": "https://reset", "token": ""}
+    )
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: ROWS)
+    proxy_provider.release_lane_ports()  # lane 1 nhả cổng của nó
+    assert cache == {proxy_provider._LANE_PORT_KEY.format(url=ROWS[0]["url"]): "vps:0"}
+    _as_lane(monkeypatch, 2)
+    assert proxy_provider._lane_candidates(ROWS) == [ROWS[1]]  # lane khác nhận lại cổng trống
+
+
+def test_lease_rows_skip_static_port_when_many_lanes(monkeypatch):
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "4")
+    rows = [{"url": "10.0.0.1:8001"}, {"url": "10.0.0.1:8002"}, {"url": "10.0.0.1:8003"}]
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: rows)
+    assert proxy_provider._lease_rows("tiktok_us", {"token": ""}) == rows[1:]  # cổng đầu là static_port
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: rows[:1])
+    assert proxy_provider._lease_rows("tiktok_us", {"token": ""}) == rows[:1]  # nguồn một cổng: giữ nguyên
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "1")
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: rows)
+    assert proxy_provider._lease_rows("tiktok_us", {"token": ""}) == rows  # một lane: dùng hết
+
+
+def test_lane_port_count_excludes_static_port(monkeypatch):
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "4")
+    rows = [{"url": "10.0.0.1:8001"}, {"url": "10.0.0.1:8002"}, {"url": "10.0.0.1:8003"}]
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: rows)
+    monkeypatch.setattr(
+        proxy_provider, "get_provider", lambda key: {"key": key, "api_url": "https://reset", "token": ""}
+    )
+    assert proxy_provider.lane_port_count("tiktok_us") == 2
+    monkeypatch.setattr(proxy_provider, "get_provider", lambda key: None)
+    assert proxy_provider.lane_port_count("tiktok_us") is None
+
+
+def test_lane_owner_without_lane_is_not_lane_zero(monkeypatch, cache):
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "4")
+    monkeypatch.delenv(lanes.WORKER_LANE_ENV, raising=False)
+    lanes.set_worker_lane(None)
+    no_lane_owner = proxy_provider._lane_owner()
+    assert no_lane_owner is not None
+    assert no_lane_owner.startswith("vps:pid-")
+    lanes.set_worker_lane(0)
+    assert proxy_provider._lane_owner() == "vps:0"
+
+
+def test_no_lease_for_configured_provider_is_retryable(monkeypatch):
+    """Lane không có cổng: TikTokClient raise lỗi có __cause__ ProxyPoolExhaustedError để consumer xếp lại job."""
+    from social_crawler.consumer.gates import retryable_failure
+    from social_crawler.spiders.tiktok import client as tiktok_client
+
+    monkeypatch.setattr(tiktok_client, "get_setting", lambda key: "tiktok_us")
+    monkeypatch.setattr(tiktok_client.proxy_provider, "lease_proxy", lambda key: None)
+    monkeypatch.setattr(tiktok_client, "_provider_configured", lambda key: True)
+    monkeypatch.setattr(tiktok_client, "RedisCache", lambda: object())
+    with pytest.raises(tiktok_client.TikTokNetworkError) as caught:
+        tiktok_client.TikTokClient(synthetic=True)
+    assert retryable_failure(caught.value)
+
+
+def test_pid_owner_uses_short_ttl(monkeypatch):
+    assert proxy_provider._lane_port_ttl("vps:pid-123") == proxy_provider.NO_LANE_PORT_TTL_SECONDS
+    assert proxy_provider._lane_port_ttl("vps:2") == proxy_provider.LANE_PORT_TTL_SECONDS
+    assert proxy_provider.NO_LANE_PORT_TTL_SECONDS < proxy_provider.LANE_PORT_TTL_SECONDS
+
+
+def test_clear_stale_lane_ports_only_clears_own_instance(monkeypatch, cache):
+    cache[proxy_provider._LANE_PORT_KEY.format(url="a:1")] = "vps:0"
+    cache[proxy_provider._LANE_PORT_KEY.format(url="a:2")] = "vps:pid-9"
+    cache[proxy_provider._LANE_PORT_KEY.format(url="a:3")] = "other:1"
+    cache[proxy_provider._LANE_PROVIDER_KEY.format(owner="vps:0")] = "tiktok_us"
+    assert proxy_provider.clear_stale_lane_ports("vps") == 2
+    assert cache == {proxy_provider._LANE_PORT_KEY.format(url="a:3"): "other:1"}
+
+
+def test_release_uses_provider_remembered_at_lease_time(monkeypatch, cache):
+    _as_lane(monkeypatch, 0)
+    rows_by_provider = {"old_provider": ROWS, "new_provider": [{"url": "10.9.9.9:1"}]}
+    monkeypatch.setattr(
+        proxy_provider, "get_provider", lambda key: {"key": key, "api_url": "https://reset", "token": ""}
+    )
+    monkeypatch.setattr(proxy_provider, "_provider_rows", lambda key: rows_by_provider[key])
+    monkeypatch.setattr(proxy_provider, "reset_proxy", lambda *a: (True, "1.2.3.4"))
+    assert proxy_provider.lease_proxy("old_provider") is not None
+    assert cache[proxy_provider._LANE_PROVIDER_KEY.format(owner="vps:0")] == "old_provider"
+    # Cài đặt đổi sang nguồn khác giữa job: vẫn nhả đúng cổng của nguồn cũ.
+    monkeypatch.setattr("social_crawler.db.proxy_settings.get_setting", lambda key: "new_provider")
+    proxy_provider.release_lane_ports()
+    assert cache == {}
 
 
 def test_running_job_key_and_subprocess_lane(monkeypatch):

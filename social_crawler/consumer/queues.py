@@ -28,7 +28,7 @@ from social_crawler.consumer.jobs import threads_channel as threads_channel_job
 from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.process import sleep_interruptible
 from social_crawler.db.proxy_settings import get_proxy_settings
-from social_crawler.runtime import lanes, search_budget
+from social_crawler.runtime import lanes, search_budget, tiktok_slots
 from social_crawler.runtime.job_queue import JobQueue
 from social_crawler.runtime.task_queue import is_platform_draining
 from social_crawler.spiders.facebook.auth.public_comments import (
@@ -70,10 +70,25 @@ async def drain_priority_queue(platform: str) -> None:
     cache = RedisCache()
     queue = _priority_queue(platform)
     while not is_platform_draining(platform):
-        raw, request = await asyncio.to_thread(queue.claim, cache)
+        # TikTok: giữ chỗ TRƯỚC khi lấy job; hết chỗ thì để job nằm yên trong hàng đợi, lane quay về poll Kafka.
+        holds_slot = False
+        if platform == "tiktok":
+            holds_slot = await tiktok_slots.try_hold_slot()
+            if not holds_slot:
+                return
+        try:
+            raw, request = await asyncio.to_thread(queue.claim, cache)
+        except BaseException:
+            if holds_slot:
+                tiktok_slots.drop_slot()
+            raise
         if raw is None:
+            if holds_slot:
+                tiktok_slots.drop_slot()
             return
         if not isinstance(request, dict):
+            if holds_slot:
+                tiktok_slots.drop_slot()
             await asyncio.to_thread(queue.ack, cache, raw)
             continue
         logger.info(
@@ -81,7 +96,8 @@ async def drain_priority_queue(platform: str) -> None:
         )
         backoff = 0.0
         try:
-            await handle_request({**request, "platform": request.get("platform") or platform})
+            async with tiktok_slots.held_job(holds_slot):
+                await handle_request({**request, "platform": request.get("platform") or platform})
         except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn cả làn
             logger.error("priority_request_error", platform=platform, error=exc, request=request)
             if retryable_failure(exc):
@@ -131,15 +147,30 @@ async def run_one_idle_job(platform: str) -> bool:
         return False
     cache = RedisCache()
     queue = _idle_queue(platform)
-    raw, request = await asyncio.to_thread(queue.claim, cache)
+    holds_slot = False
+    if platform == "tiktok":
+        holds_slot = await tiktok_slots.try_hold_slot()
+        if not holds_slot:
+            return False
+    try:
+        raw, request = await asyncio.to_thread(queue.claim, cache)
+    except BaseException:
+        if holds_slot:
+            tiktok_slots.drop_slot()
+        raise
     if raw is None:
+        if holds_slot:
+            tiktok_slots.drop_slot()
         return False
     try:
         if not isinstance(request, dict) or request.get("type") not in IDLE_JOB_TYPES:
             logger.warning("idle_request_rejected", platform=platform, request=request)
+            if holds_slot:
+                tiktok_slots.drop_slot()
         else:
             logger.info("idle_request_started", platform=platform, type=request["type"], run_id=request.get("run_id"))
-            await handle_request({**request, "platform": request.get("platform") or platform})
+            async with tiktok_slots.held_job(holds_slot):
+                await handle_request({**request, "platform": request.get("platform") or platform})
     except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn vòng lặp
         logger.error("idle_request_error", platform=platform, error=exc, request=request)
     # Không để trong finally - xem drain_priority_queue.

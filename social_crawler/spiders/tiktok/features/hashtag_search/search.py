@@ -203,6 +203,16 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
                     except pool.ProxyPoolExhaustedError as exc:
                         logger.error("tiktok_proxy_pool_exhausted", telegram=True, error=exc)
                         sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
+                    except TikTokNetworkError as exc:
+                        # TikTokNetworkError là RuntimeError: phải bắt trước nhánh bên dưới, không thì lỗi proxy bị coi là tài khoản hỏng.
+                        if isinstance(exc.__cause__, pool.NoProxyLeaseError):
+                            # Lane không có cổng trống: xếp lại job, không báo Telegram.
+                            logger.info("tiktok_lane_no_port_requeue", error=exc)
+                            sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
+                        if isinstance(exc.__cause__, pool.ProxyPoolExhaustedError):
+                            logger.error("tiktok_proxy_pool_exhausted", telegram=True, error=exc)
+                            sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
+                        raise  # lỗi mạng khác: xử lý ở khối except TikTokNetworkError bên ngoài
                     except RuntimeError as exc:
                         logger.error("tiktok_account_unusable", telegram=True, error=exc)
                         sys.exit(1)
@@ -211,6 +221,9 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
                 note_transient_error("tiktok", "rate_limited", self._cache)
                 sys.exit(1)
             except TikTokNetworkError as exc:
+                if isinstance(exc.__cause__, pool.NoProxyLeaseError):
+                    logger.info("tiktok_lane_no_port_requeue", error=exc)
+                    sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
                 if isinstance(exc.__cause__, pool.ProxyPoolExhaustedError):
                     logger.error("tiktok_proxy_pool_exhausted", telegram=True, error=exc)
                     sys.exit(PROXY_EXHAUSTED_EXIT_CODE)

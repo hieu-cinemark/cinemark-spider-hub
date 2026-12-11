@@ -62,6 +62,11 @@ class ProxyPoolExhaustedError(RuntimeError):
     spider vốn đã có cho proxy chết."""
 
 
+class NoProxyLeaseError(ProxyPoolExhaustedError):
+    """Nguồn proxy xoay đã cấu hình nhưng lane này không xin được cổng nào (mọi cổng đang có job khác dùng). Job xếp lại với backoff
+    như ProxyPoolExhaustedError; spider chỉ ghi log mức info, không gửi Telegram (trường hợp bình thường khi số job > số cổng)."""
+
+
 def build_proxy_url(proxy: ProxyRow | dict) -> str:
     """URL http:// cho một dòng proxy (hoặc bất kỳ dict nào có url/username/password). Chỉ kèm
     thông tin đăng nhập khi có đủ cả hai - dòng proxy dùng whitelist IP có username/password

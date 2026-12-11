@@ -169,6 +169,11 @@ class TikTokCommentsSpider(scrapy.Spider):
                 logger.error("rate_limited", telegram=True, error=exc, video_id=self.video_id)
                 note_transient_error("tiktok", "rate_limited", self._cache)
             except TikTokNetworkError as exc:
+                if isinstance(exc.__cause__, pool.NoProxyLeaseError):
+                    # Lane không có cổng trống: xếp lại job, không báo Telegram.
+                    logger.info("tiktok_lane_no_port_requeue", error=exc, video_id=self.video_id)
+                    await self._kafka.stop()
+                    sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
                 logger.error(
                     "network_error",
                     telegram=True,

@@ -295,19 +295,35 @@ def _port_of(row: dict) -> dict[str, str | int | None]:
     }
 
 
-# Có nhiều lane TikTok (runtime/lanes.TIKTOK_LANES) thì mỗi lane giữ port đã thuê trong khoảng này sau lần thuê
-# cuối, để lane khác không reset IP giữa phiên khách đang chạy. Chỉ một lane: không giữ chỗ gì cả.
-LANE_PORT_TTL_SECONDS = int(os.getenv("TIKTOK_LANE_PORT_TTL_SECONDS", "1800"))
+# Có thể có nhiều lane TikTok (runtime/tiktok_slots.max_lanes_from_env() > 1) thì mỗi lane giữ port đã thuê trong khoảng này sau
+# lần thuê cuối, để lane khác không reset IP giữa phiên khách đang chạy. Hết job lane nhả port ngay (release_lane_ports) để
+# lane khác chiếm chỗ kế tiếp có port trống dù số job chạy cùng lúc đã đổi. Tối đa một lane: không giữ chỗ gì cả.
+# TTL phải dài hơn job lâu nhất (chỉ được gia hạn mỗi lần lease_proxy; hết job thì lane nhả cổng ngay).
+LANE_PORT_TTL_SECONDS = int(os.getenv("TIKTOK_LANE_PORT_TTL_SECONDS", "10800"))
+# Chủ không thuộc lane nào (script, tiến trình khác) chỉ giữ cổng ngắn hạn - không có lúc nào "hết job" để nhả, TTL chính là lúc nhả.
+NO_LANE_PORT_TTL_SECONDS = int(os.getenv("TIKTOK_NO_LANE_PORT_TTL_SECONDS", "900"))
 _LANE_PORT_KEY = "tiktok:lane_port:{url}"
+# Nguồn proxy mà chủ này đã lease lần cuối: tiến trình cha nhả đúng cổng của nguồn đó dù cài đặt tiktok_synthetic_provider đổi giữa job.
+_LANE_PROVIDER_KEY = "tiktok:lane_provider:{owner}"
+_PID_OWNER_MARK = ":pid-"
+
+
+def _lane_port_ttl(owner: str) -> int:
+    return NO_LANE_PORT_TTL_SECONDS if _PID_OWNER_MARK in owner else LANE_PORT_TTL_SECONDS
 
 
 def _lane_owner() -> str | None:
-    """Chuỗi chủ sở hữu của lane hiện tại, hoặc None khi tắt lane (không có gì để giữ chỗ)."""
-    from social_crawler.runtime import lanes
+    """Chuỗi chủ sở hữu của lane hiện tại, hoặc None khi chỉ có một lane tối đa (không có gì để giữ chỗ). Có nhiều lane tối đa thì
+    luôn giữ chỗ theo lane, kể cả lúc dashboard chỉ cho chạy 1 job - số job chạy cùng lúc đổi được mà không restart."""
+    from social_crawler.runtime import lanes, tiktok_slots
 
-    if lanes.TIKTOK_LANES <= 1:
+    if tiktok_slots.max_lanes_from_env() <= 1:
         return None
-    return f"{lanes.INSTANCE_ID}:{lanes.worker_lane() or 0}"
+    lane = lanes.worker_lane()
+    if lane is None:
+        # Không chạy trong lane nào (script, tiến trình khác): chủ riêng theo pid, không dùng chung với lane 0.
+        return f"{lanes.INSTANCE_ID}:pid-{os.getpid()}"
+    return f"{lanes.INSTANCE_ID}:{lane}"
 
 
 def _claim_lane_port(url: str, owner: str) -> bool:
@@ -317,10 +333,10 @@ def _claim_lane_port(url: str, owner: str) -> bool:
 
     cache = RedisCache()
     key = _LANE_PORT_KEY.format(url=url)
-    if cache.set_nx(key, owner, ttl_seconds=LANE_PORT_TTL_SECONDS):
+    if cache.set_nx(key, owner, ttl_seconds=_lane_port_ttl(owner)):
         return True
     if cache.get(key) == owner:
-        cache.set(key, owner, ttl_seconds=LANE_PORT_TTL_SECONDS)
+        cache.set(key, owner, ttl_seconds=_lane_port_ttl(owner))
         return True
     return False
 
@@ -342,6 +358,70 @@ def _lane_candidates(rows: list[dict]) -> list[dict]:
     return []
 
 
+def _lease_rows(provider_key: str, provider: dict) -> list[dict]:
+    """Các cổng lease của nguồn `provider_key`: dòng platform_proxies, hoặc cổng nằm trong token nếu nguồn chưa có dòng nào.
+
+    Nhiều lane tối đa (> 1) và nguồn có nhiều hơn một cổng: bỏ cổng đầu tiên - đó là cổng static_port() trả cho phiên đã đăng
+    nhập / bootstrap cần giữ nguyên IP, lane không bao giờ được reset nó. Nguồn chỉ có một cổng thì giữ nguyên (không còn gì để chia)."""
+    rows = list(_provider_rows(provider_key))
+    if rows:
+        from social_crawler.runtime import tiktok_slots
+
+        if tiktok_slots.max_lanes_from_env() > 1 and len(rows) > 1:
+            return rows[1:]
+        return rows
+    port = _parse_proxy_string(provider.get("token") or "")
+    if port is None:
+        return []
+    return [{"url": f"{port['host']}:{port['port']}", "username": port["username"], "password": port["password"]}]
+
+
+def lane_port_count(provider_key: str) -> int | None:
+    """Số cổng lease mà các lane TikTok có thể chia nhau; None khi nguồn chưa cấu hình (job rơi về pool, không bị giới hạn bởi cổng)."""
+    provider = get_provider(provider_key)
+    if provider is None or not provider["api_url"]:
+        return None
+    return len(_lease_rows(provider_key, provider))
+
+
+def release_lane_ports() -> None:
+    """Nhả mọi cổng mà lane hiện tại giữ (gọi khi job xong), của đúng nguồn lane đã lease lần cuối (không phải nguồn trong cài
+    đặt lúc này, có thể đã đổi giữa job). Chỉ có một lane tối đa thì không làm gì. Cổng của lane khác không đụng tới."""
+    owner = _lane_owner()
+    if owner is None:
+        return
+    from social_crawler.clients.redis import RedisCache
+    from social_crawler.db.proxy_settings import get_setting
+
+    cache = RedisCache()
+    provider_key = cache.get(_LANE_PROVIDER_KEY.format(owner=owner))
+    if not provider_key:
+        provider_key = str(get_setting("tiktok_synthetic_provider"))
+    provider = get_provider(str(provider_key))
+    if provider is not None:
+        for row in _lease_rows(str(provider_key), provider):
+            cache.delete_if_equals(_LANE_PORT_KEY.format(url=row["url"]), owner)
+    cache.delete(_LANE_PROVIDER_KEY.format(owner=owner))
+
+
+def clear_stale_lane_ports(instance_id: str) -> int:
+    """Lúc khởi động: xoá mọi cổng lane còn sót của chính instance này (tiến trình trước chết giữa job nên chưa nhả). So sánh rồi mới
+    xoá (delete_if_equals) để không xoá nhầm cổng vừa sang tay người khác. Trả về số cổng đã xoá."""
+    from social_crawler.clients.redis import RedisCache
+
+    cache = RedisCache()
+    cleared = 0
+    for key in cache.scan_keys("tiktok:lane_port:*"):
+        owner = cache.get(key)
+        if isinstance(owner, str) and owner.startswith(f"{instance_id}:") and cache.delete_if_equals(key, owner):
+            cleared += 1
+    for key in cache.scan_keys("tiktok:lane_provider:*"):
+        owner = key.removeprefix("tiktok:lane_provider:")
+        if owner.startswith(f"{instance_id}:"):
+            cache.delete(key)
+    return cleared
+
+
 def lease_proxy(provider_key: str) -> dict[str, str | int | None] | None:
     """Cấp một cổng kèm IP mới, dùng một lần - cho danh tính khách synthetic của TikTok.
 
@@ -353,23 +433,24 @@ def lease_proxy(provider_key: str) -> dict[str, str | int | None] | None:
       (gói "cổng xoay cố định" cũ, vd tiktok_us) - như static_port.
     - Reset lỗi vẫn trả lại cổng (IP cũ) thay vì None: None làm TikTokClient bỏ cả lượt
       (2026-10-13: link reset trả 502 khoảng 3/4 số lần).
-    - Nhiều làn TikTok (TIKTOK_LANES > 1): mỗi làn chỉ dùng cổng của riêng nó (_lane_candidates).
+    - Nhiều làn TikTok (TIKTOK_MAX_LANES > 1): mỗi làn chỉ dùng cổng của riêng nó (_lane_candidates).
     None chỉ khi nguồn không có cổng nào dùng được - chỗ gọi tự quyết định có rơi về pool không."""
     provider = get_provider(provider_key)
     if provider is None or not provider["api_url"]:
         return None
-    candidates = list(_provider_rows(provider_key))
+    candidates = _lease_rows(provider_key, provider)
     if not candidates:
-        port = _parse_proxy_string(provider.get("token") or "")
-        if port is None:
-            return None
-        candidates = [
-            {"url": f"{port['host']}:{port['port']}", "username": port["username"], "password": port["password"]}
-        ]
+        return None
     # Nhiều lane TikTok: chỉ dùng port của lane này để không lane nào reset IP của phiên lane khác.
     candidates = _lane_candidates(candidates)
     if not candidates:
         return None
+    owner = _lane_owner()
+    if owner is not None:
+        # Nhớ nguồn đã lease cho release_lane_ports (chạy ở tiến trình cha, sau khi job con xong).
+        from social_crawler.clients.redis import RedisCache
+
+        RedisCache().set(_LANE_PROVIDER_KEY.format(owner=owner), provider_key, ttl_seconds=_lane_port_ttl(owner))
     for row in candidates:
         ok, _ = reset_proxy(provider_key, provider, row)
         if ok:

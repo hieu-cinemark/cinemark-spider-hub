@@ -36,10 +36,10 @@ from social_crawler.spiders.facebook.auth.accounts import account_key as fb_acco
 logger = get_logger(__name__)
 
 LANES = max(1, int(os.getenv("FACEBOOK_LANES", "2")))
-# Lane TikTok: TIKTOK_LANES consumer trong nhóm TikTok chạy job song song (crawl_requests cần ít nhất ngần ấy
-# partition). Job TikTok dùng danh tính khách, không dùng tài khoản, nên lane chỉ giữ port proxy của nó (xem
-# clients/proxy_provider.lease_proxy) - không chia sẻ trạng thái tài khoản với các lane Facebook ở trên.
-TIKTOK_LANES = max(1, int(os.getenv("TIKTOK_LANES", "1")))
+# Lane TikTok: số task consumer lúc khởi động là TIKTOK_MAX_LANES (runtime/tiktok_slots.py; TIKTOK_LANES là tên cũ), số job chạy
+# thật song song đổi được ở dashboard (proxy_settings.tiktok_lanes). Job TikTok dùng danh tính khách, không dùng tài khoản,
+# nên lane chỉ giữ port proxy của nó (xem clients/proxy_provider.lease_proxy) - không chia sẻ trạng thái tài khoản với các
+# lane Facebook ở trên.
 # Số lane chuyền cho tiến trình con cào (consumer/process.py) để spider biết mình chạy ở lane nào.
 WORKER_LANE_ENV = "CRAWL_WORKER_LANE"
 _VN = ZoneInfo("Asia/Ho_Chi_Minh")

@@ -154,8 +154,16 @@ cả nhóm. Mỗi tài khoản dùng một cửa sổ riêng tư mới hoặc m�
 | Biến | Mặc định | Ghi chú |
 |---|---|---|
 | `FACEBOOK_LANES` | 2 | Không lớn hơn số partition của `crawl_requests` |
-| `TIKTOK_LANES` | 1 | Lane TikTok song song; mỗi lane giữ một cổng riêng của nguồn `tiktok_synthetic_provider`. Không lớn hơn số partition của `crawl_requests` và số cổng chưa ghim của nguồn đó |
+| `TIKTOK_MAX_LANES` | 4 | Số lane TikTok tối đa, cố định lúc khởi động (tên cũ `TIKTOK_LANES` vẫn được nhận). Số job chạy song song thật lấy từ dashboard (`tiktok_lanes`, 0 = tự chia từ `lanes_total`), không vượt giá trị này và không vượt số cổng lease của nguồn (cổng đầu tiên dành cho phiên đã đăng nhập, lane không dùng); đổi trên dashboard có hiệu lực sau tối đa ~90 giây (30s đọc lại + 60s cache cài đặt); mỗi tiến trình consume TikTok cần `CRAWLER_INSTANCE_ID` riêng; mỗi job giữ một cổng riêng của nguồn `tiktok_synthetic_provider`. Không lớn hơn số partition của `crawl_requests` và số cổng chưa ghim của nguồn đó |
 | `META_WARNING_REST_HOURS` | 12 | |
 | `FACEBOOK_BROWSER_DIRECT` | tắt | 1 = bootstrap mở trình duyệt không proxy, chỉ để thử trên máy người vận hành |
 | `FB_PAGE_FEED_TIME_FILTER` | 1 | 0 = lật bảng tin trang như cũ |
 | `BROWSER_CHROMIUM_CHANNEL` | chromium | Rỗng = headless shell (lộ dấu bot) |
+
+### Ghi chú deploy: lane TikTok động (thay đổi mặc định)
+
+- Trước đây mặc định 1 lane TikTok (`TIKTOK_LANES=1`). Nay luôn tạo `TIKTOK_MAX_LANES` task (mặc định **4**) và số job chạy thật do dashboard quyết định (`tiktok_lanes`; 0 = tự chia từ `lanes_total`, mặc định 16 thì ra 4).
+- Giới hạn tự bị chặn theo số cổng lease của nguồn `tiktok_synthetic_provider` (cổng đầu tiên dành cho phiên đã đăng nhập, lane không dùng). Nguồn ít cổng thì số job song song giảm theo, không cần chỉnh tay.
+- Muốn giữ hành vi cũ: đặt `tiktok_lanes = 1` ở dashboard (không cần restart).
+- Deploy cinemark-api trước (khoá `tiktok_lanes`), rồi restart spider-hub-crawl một lần. Nếu `.env` VPS còn `TIKTOK_LANES=1` thì max vẫn là 1: xoá hoặc đổi.
+- Lane không xin được cổng thì job được xếp lại với backoff (không báo Telegram).

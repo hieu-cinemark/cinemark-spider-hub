@@ -134,6 +134,28 @@ async def poll_paused(consumer: AIOKafkaConsumer, timeout_ms: int) -> None:
             consumer.seek(partition, messages[0].offset)
 
 
+async def wait_for_tiktok_slot(consumer: AIOKafkaConsumer, platform: str) -> None:
+    """Lane TikTok đang giữ một message mà bộ giới hạn (runtime/tiktok_slots.py) hết chỗ: tạm dừng nhận message nhưng vẫn poll để
+    không quá max_poll_interval_ms (bị rebalance, job chạy trùng) cho tới khi có chỗ. Chỗ KHÔNG được chiếm ở đây - chỗ gọi đã seek
+    về message đó, đọc lại rồi chiếm bằng try_hold_slot. Luôn poll ít nhất một lần (kể cả khi đã có chỗ hoặc đang drain) để vòng
+    gọi không quay vòng nóng. Nền tảng khác: không làm gì."""
+    if platform != "tiktok":
+        return
+    from social_crawler.runtime.tiktok_slots import get_limiter
+
+    limiter = get_limiter()
+    consumer.pause(*consumer.assignment())
+    try:
+        await poll_paused(consumer, int(TIKTOK_SLOT_POLL_SECONDS * 1000))
+        while not await limiter.has_capacity() and not is_platform_draining(platform):
+            await poll_paused(consumer, int(TIKTOK_SLOT_POLL_SECONDS * 1000))
+    finally:
+        consumer.resume(*consumer.assignment())
+
+
+TIKTOK_SLOT_POLL_SECONDS = 5.0
+
+
 def hour_capped_account(platform: str) -> str | None:
     """Tài khoản active (không chạy theo làn) nếu nó đã chạm trần request của giờ hiện tại (services/search_budget.py)."""
     if platform not in META_PLATFORMS:

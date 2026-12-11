@@ -171,7 +171,11 @@ class TikTokClient:
                 # TikTok chỉ được đi qua gói US (2026-10-16): pool platform_proxies chỉ có proxy VN/SG dùng chung
                 # ('all'), TikTok trả rỗng/chặn với các IP đó. Gói đã cấu hình mà không xin được IP mới thì bỏ lượt
                 # này (thử lại ở lượt sau), không lặng lẽ rơi về pool.
-                raise TikTokNetworkError(f"tiktok: provider {provider_key} gave no proxy lease.")
+                # Có __cause__ ProxyPoolExhaustedError: spider thoát PROXY_EXHAUSTED_EXIT_CODE, consumer xếp lại job với backoff
+                # (vd lane không còn cổng trống) thay vì ghi job thất bại hẳn.
+                raise TikTokNetworkError(
+                    f"tiktok: provider {provider_key} gave no proxy lease."
+                ) from pool.NoProxyLeaseError(f"tiktok: provider {provider_key} gave no proxy lease.")
             if lease is not None:
                 proxy_cfg = {
                     "url": f"{lease['host']}:{lease['port']}",

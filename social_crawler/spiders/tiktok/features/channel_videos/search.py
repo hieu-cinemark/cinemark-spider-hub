@@ -87,6 +87,8 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         self._post_count = 0
 
     async def start(self):
+        """Điểm vào async của Scrapy: thử tới `tiktok_hashtag_max_attempts` lần, mỗi lần một danh tính synthetic mới khi kênh bị chặn;
+        hết proxy / lỗi mạng (kể cả lane không có cổng trống) thì thoát `PROXY_EXHAUSTED_EXIT_CODE` để job được xếp lại."""
         if not self.username:
             logger.error("missing_username", hint='scrapy crawl tiktok_channel_videos -a username="<a channel handle>"')
             return
@@ -119,6 +121,10 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         except TikTokNetworkError as exc:
             # Cùng lý do như tiktok_comments: lỗi proxy/kết nối phải được xếp hàng lại, không được
             # commit như một lượt chạy thành công với 0 video.
+            if isinstance(exc.__cause__, pool.NoProxyLeaseError):
+                # Lane không có cổng trống: xếp lại job, không báo Telegram.
+                logger.info("tiktok_lane_no_port_requeue", error=exc, username=self.username)
+                sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
             logger.error("network_error", telegram=True, error=exc, username=self.username)
             sys.exit(PROXY_EXHAUSTED_EXIT_CODE)
 

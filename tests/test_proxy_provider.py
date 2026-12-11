@@ -17,6 +17,12 @@ SETTINGS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _single_tiktok_lane(monkeypatch) -> None:
+    """Một lane TikTok tối đa: không giữ chỗ cổng theo lane (không chạm Redis); phần giữ chỗ có test riêng ở test_tiktok_lanes."""
+    monkeypatch.setenv("TIKTOK_MAX_LANES", "1")
+
+
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch):
     rows: dict[str, dict] = {}

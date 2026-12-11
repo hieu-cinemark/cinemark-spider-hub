@@ -241,6 +241,16 @@ class RedisCache:
             self._log_op_failed("set_nx", key, exc)
             return False
 
+    def scan_keys(self, pattern: str) -> list[str]:
+        """Key (đã bỏ prefix) khớp mẫu glob `pattern`, duyệt bằng SCAN (không chặn Redis). Redis lỗi -> []."""
+        try:
+            return [
+                str(key)[len(self._prefix) :] for key in self._client.scan_iter(match=self._key(pattern), count=200)
+            ]
+        except redis.RedisError as exc:
+            self._log_op_failed("scan_keys", pattern, exc)
+            return []
+
     def delete_if_equals(self, key: str, value: Any) -> bool:
         """Xoá key chỉ khi giá trị đúng bằng `value` (nguyên tử bằng Lua) - nhả khoá theo chủ, không xoá nhầm khoá vừa
         sang tay người khác giữa lúc đọc và xoá. Redis lỗi -> False."""

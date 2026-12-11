@@ -415,6 +415,11 @@ MESSAGES: dict[str, str] = {
     "tiktok_first_signed_call_empty_retrying": "TikTok: lần gọi ký đầu tiên rỗng, thử lại",
     "tiktok_identity_not_seen_in_browser": "TikTok: không thấy danh tính trong trình duyệt",
     "tiktok_kept_existing_identity": "TikTok: giữ danh tính cũ",
+    "tiktok_lane_no_port_requeue": "TikTok: lane không có cổng proxy trống, xếp lại job",
+    "tiktok_lane_ports_cleared": "TikTok: đã xoá cổng lane còn sót của lần chạy trước",
+    "tiktok_lane_ports_release_failed": "TikTok: không nhả được cổng proxy của lane sau job",
+    "tiktok_limit_changed": "TikTok: đổi số job chạy cùng lúc",
+    "tiktok_limit_read_failed": "TikTok: không đọc được số job chạy cùng lúc, giữ giá trị cũ",
     "tiktok_no_logged_in_account": "TikTok: không có tài khoản đã đăng nhập",
     "tiktok_probe_budget_spent": "TikTok: hết ngân sách thăm dò",
     "tiktok_probe_empty_body": "TikTok: thăm dò gặp body rỗng, thử bước nhảy kế",
@@ -430,6 +435,7 @@ MESSAGES: dict[str, str] = {
     "tiktok_search_paused_zero_results": "TikTok: tìm từ khoá tạm nghỉ vì không có kết quả",
     "tiktok_session_ready": "TikTok: phiên đã sẵn sàng",
     "tiktok_skipped_cooling_pinned_accounts": "TikTok: bỏ qua tài khoản ghim đang nghỉ",
+    "tiktok_slot_waiting": "TikTok: lane chờ chỗ chạy job (đang đủ số job cùng lúc)",
     "tiktok_variant_failed": "TikTok: một biến thể từ khoá thất bại",
     "tiktok_variant_paused": "TikTok: một biến thể từ khoá tạm nghỉ",
     "tiktok_variants_finished": "TikTok: xong các biến thể từ khoá",
@@ -480,6 +486,7 @@ MESSAGES: dict[str, str] = {
     "youtube_transcripts_paused": "YouTube: tạm dừng lấy transcript",
     "youtube_watch_page_http_error": "YouTube: trang xem video trả lỗi HTTP",
 }
+
 
 def describe(event: str) -> str:
     """Câu tiếng Việt của một sự kiện; chưa có trong danh mục thì giữ mã (test bắt thiếu trước khi tới đây)."""
