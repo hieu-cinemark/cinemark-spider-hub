@@ -16,8 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 
 from social_crawler.core.logger import get_logger
 from social_crawler.runtime import lane_budget
@@ -27,8 +26,6 @@ logger = get_logger(__name__)
 # TIKTOK_LANES là tên cũ của biến này: còn đặt thì vẫn được tính là số lane tối đa.
 DEFAULT_MAX_LANES = 4
 REFRESH_SECONDS = 30.0
-# Lane chờ chỗ thức dậy tối đa chừng này giây để kiểm tra lại (giới hạn có thể vừa tăng); release() đánh thức ngay.
-WAIT_SECONDS = 5.0
 
 
 def max_lanes_from_env() -> int:
@@ -73,17 +70,14 @@ class TikTokSlotLimiter:
         max_lanes: int,
         read_settings: Callable[[], tuple[int, int, int | None]] = read_lane_settings,
         refresh_seconds: float = REFRESH_SECONDS,
-        wait_seconds: float = WAIT_SECONDS,
     ) -> None:
         self.max_lanes = max(1, int(max_lanes))
         self.running = 0
         self._read_settings = read_settings
         self._refresh_seconds = refresh_seconds
-        self._wait_seconds = wait_seconds
         self._limit = 1
         self._checked_at: float | None = None
         self._refresh_lock = asyncio.Lock()
-        self._wakeup = asyncio.Event()
 
     async def current_limit(self) -> int:
         """Giới hạn hiện hành; đọc lại cài đặt nếu đã quá refresh_seconds. Đọc lỗi thì giữ giới hạn trước đó (lần đầu: 1)."""
@@ -106,13 +100,7 @@ class TikTokSlotLimiter:
                 if not first_read:
                     logger.info("tiktok_limit_changed", old=self._limit, new=new_limit, max_lanes=self.max_lanes)
                 self._limit = new_limit
-                # Giới hạn vừa tăng: đánh thức các lane đang chờ.
-                self._wakeup.set()
             return self._limit
-
-    async def has_capacity(self) -> bool:
-        """Còn chỗ trống ngay lúc này không (không chiếm chỗ)."""
-        return self.running < await self.current_limit()
 
     def try_acquire(self) -> bool:
         """Chiếm một chỗ ngay nếu còn (đồng bộ, không await giữa lúc kiểm tra và lúc tăng nên không lane nào chen vào được), dùng giới
@@ -122,38 +110,9 @@ class TikTokSlotLimiter:
             return True
         return False
 
-    async def acquire(self) -> None:
-        """Chờ tới khi số job đang chạy nhỏ hơn giới hạn rồi chiếm một chỗ. Bị huỷ giữa lúc chờ thì không chiếm gì."""
-        announced = False
-        while True:
-            limit = await self.current_limit()
-            # Không có await giữa lần kiểm tra và lần tăng nên không lane nào chen vào được.
-            if self.running < limit:
-                self.running += 1
-                return
-            if not announced:
-                logger.info("tiktok_slot_waiting", running=self.running, limit=limit)
-                announced = True
-            self._wakeup.clear()
-            try:
-                await asyncio.wait_for(self._wakeup.wait(), timeout=self._wait_seconds)
-            except TimeoutError:
-                # Hết thời gian chờ: không ai nhả chỗ, vòng sau đọc lại giới hạn (có thể vừa tăng).
-                continue
-
     def release(self) -> None:
-        """Trả lại một chỗ và đánh thức các lane đang chờ."""
+        """Trả lại một chỗ."""
         self.running = max(0, self.running - 1)
-        self._wakeup.set()
-
-    @asynccontextmanager
-    async def slot(self) -> AsyncIterator[None]:
-        """Chiếm một chỗ trong thân `async with`, luôn nhả khi ra khỏi (kể cả lỗi hoặc bị huỷ)."""
-        await self.acquire()
-        try:
-            yield
-        finally:
-            self.release()
 
 
 _limiter: TikTokSlotLimiter | None = None
@@ -180,31 +139,25 @@ def drop_slot() -> None:
     get_limiter().release()
 
 
-@asynccontextmanager
-async def held_job(held: bool) -> AsyncIterator[None]:
-    """Bao quanh một job chạy dưới chỗ đã giữ bằng try_hold_slot() (held=True): khi xong (kể cả lỗi hoặc bị huỷ) nhả chỗ và nhả cổng
-    proxy lane đã giữ, để lane chiếm chỗ ngay sau có cổng trống. held=False (không phải TikTok, hoặc job sẽ bị bỏ qua) thì chạy thẳng."""
-    if not held:
-        yield
-        return
+async def finish_job(release_ports: bool) -> None:
+    """Kết thúc một job chạy dưới chỗ đã giữ bằng try_hold_slot(): nhả cổng proxy của lane (khi release_ports) rồi nhả chỗ, kể cả khi
+    nhả cổng lỗi hoặc bị huỷ. Job bị bỏ qua trước khi bắt đầu chưa lease cổng nào thì truyền release_ports=False."""
     try:
-        yield
-    finally:
-        try:
+        if release_ports:
             await asyncio.shield(asyncio.to_thread(release_lane_ports))
-        finally:
-            get_limiter().release()
+    finally:
+        get_limiter().release()
 
 
-@asynccontextmanager
-async def job_slot(platform: str) -> AsyncIterator[None]:
-    """Chờ cho tới khi có chỗ rồi chạy job như held_job (chặn tới khi có chỗ). Nền tảng khác TikTok chạy thẳng."""
-    if platform != "tiktok":
-        yield
-        return
-    await get_limiter().acquire()
-    async with held_job(True):
-        yield
+def lane_holds_ports() -> bool:
+    """Lane hiện tại có đang giữ cổng proxy không (clients/proxy_provider.lane_holds_ports); lỗi thì coi là có, để vẫn nhả."""
+    from social_crawler.clients import proxy_provider
+
+    try:
+        return proxy_provider.lane_holds_ports()
+    except Exception as exc:  # noqa: BLE001 - không chắc thì cứ nhả
+        logger.warning("tiktok_lane_ports_check_failed", error=exc)
+        return True
 
 
 def release_lane_ports() -> None:

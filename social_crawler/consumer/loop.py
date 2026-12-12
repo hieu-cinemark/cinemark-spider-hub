@@ -15,6 +15,7 @@ from social_crawler.clients import proxy_provider
 from social_crawler.clients.kafka import CRAWL_REQUESTS_TOPIC, FACEBOOK_PUBLIC_COMMENTS_TOPIC, KafkaPublisher
 from social_crawler.consumer.common import (
     PLATFORM_CONSUMER_GROUPS,
+    QueueHandoffFailed,
     enabled_platforms,
     logger,
 )
@@ -88,6 +89,8 @@ from social_crawler.spiders.facebook.auth.public_comments import MAX_PUBLIC_COMM
 # chỉ để lại tình trạng không còn gì consume crawl_requests cho tới khi có người để ý. Chỉ
 # khi broker vẫn không truy cập được quá _CONSUMER_RESTART_MAX_ATTEMPTS lần khởi động lại
 # trong _CONSUMER_RESTART_WINDOW_SECONDS thì mới bỏ cuộc và rơi xuống phản ứng nặng hơn đó.
+# Redis lỗi lúc chuyển request YouTube / TikTok sang hàng đợi: đọc lại message Kafka sau chừng này giây (message không bị commit).
+QUEUE_HANDOFF_RETRY_SECONDS = 5.0
 _CONSUMER_RESTART_BACKOFF_BASE_SECONDS = 5.0
 
 
@@ -196,7 +199,10 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
     try:
         await consumer.start()
         await requeue_publisher.start()
-        await asyncio.to_thread(clear_leftover_job_key, platform)
+        if platform != "tiktok":
+            # TikTok: vòng Kafka không chạy job (chỉ chuyển sang hàng đợi Redis), khoá "job đang chạy" thuộc về từng worker làn
+            # và được xoá ở queues.run_tiktok_lane / recover_tiktok_queue.
+            await asyncio.to_thread(clear_leftover_job_key, platform)
         logger.info(
             "crawl_request_consumer_started",
             topic=request_topic,
@@ -255,12 +261,19 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
                     request = {**request, "published_at": message.timestamp / 1000}
                 skipped = False
                 proxy_exhausted = False
+                handoff_failed = False
                 try:
                     skipped = await handle_request(request)
                 except Exception as exc:  # noqa: BLE001 - một request lỗi không được giết cả consumer
                     # Một request lỗi không được giết cả consumer - log rồi chuyển sang cái kế tiếp.
                     logger.error("crawl_request_error", platform=platform, error=exc, request=request)
-                    proxy_exhausted = retryable_failure(exc)
+                    handoff_failed = isinstance(exc, QueueHandoffFailed)
+                    proxy_exhausted = retryable_failure(exc) and not handoff_failed
+                if handoff_failed:
+                    # Redis lỗi lúc chuyển sang hàng đợi: KHÔNG commit, đọc lại đúng message này sau một lúc (không tính là cạn proxy).
+                    consumer.seek(TopicPartition(message.topic, message.partition), message.offset)
+                    await sleep_interruptible(platform, QUEUE_HANDOFF_RETRY_SECONDS)
+                    continue
                 # Commit dù handle_request thành công hay đã bị log rồi bỏ qua ở trên - dù thế nào message
                 # này cũng đã xong, không được giao lại ở lần restart sau. Lỗi cạn proxy là ngoại lệ duy
                 # nhất: nó được một cơ hội thử lại thật (xem _requeue_after_proxy_exhaustion) - publish lại
@@ -420,7 +433,8 @@ async def run() -> None:
             tasks[asyncio.create_task(run_public_pages_worker(slot), name=name)] = name
     if "tiktok" in enabled:
         await asyncio.to_thread(recover_tiktok_queue)
-        for lane in range(tiktok_slots.max_lanes_from_env()):
+        # Đánh số từ 1: làn 0 trùng khoá crawl_job:tiktok (không hậu tố) với vòng Kafka của TikTok.
+        for lane in range(1, tiktok_slots.max_lanes_from_env() + 1):
             name = f"tiktok-lane-{lane}"
             tasks[asyncio.create_task(run_tiktok_lane(lane), name=name)] = name
     if "youtube" in enabled:

@@ -404,6 +404,17 @@ def release_lane_ports() -> None:
     cache.delete(_LANE_PROVIDER_KEY.format(owner=owner))
 
 
+def lane_holds_ports() -> bool:
+    """Lane hiện tại có từng lease cổng (còn dấu nguồn lease trong Redis) không - rẻ hơn release_lane_ports, để bỏ qua việc nhả với
+    job bị bỏ qua trước khi bắt đầu. Không có lane (một lane tối đa) thì không giữ gì."""
+    owner = _lane_owner()
+    if owner is None:
+        return False
+    from social_crawler.clients.redis import RedisCache
+
+    return RedisCache().get(_LANE_PROVIDER_KEY.format(owner=owner)) is not None
+
+
 def clear_stale_lane_ports(instance_id: str) -> int:
     """Lúc khởi động: xoá mọi cổng lane còn sót của chính instance này (tiến trình trước chết giữa job nên chưa nhả). So sánh rồi mới
     xoá (delete_if_equals) để không xoá nhầm cổng vừa sang tay người khác. Trả về số cổng đã xoá."""

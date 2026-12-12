@@ -10,8 +10,11 @@ import time
 import httpx
 from aiokafka import AIOKafkaConsumer
 
+from social_crawler.clients import proxy_provider
 from social_crawler.clients.redis import RedisCache
 from social_crawler.consumer.common import (
+    CRAWL_JOB_KEY_TMPL,
+    TIKTOK_LEGACY_PROCESSING_KEY,
     TIKTOK_QUEUE_KEY,
     logger,
 )
@@ -310,18 +313,21 @@ YOUTUBE_BLOCK_REST_SECONDS = float(os.getenv("YOUTUBE_BLOCK_REST_SECONDS", "60")
 
 
 def recover_youtube_queue() -> None:
+    """Trả job YouTube đang chạy dở về hàng đợi: danh sách đang chạy của CHÍNH instance này, và khoá chung cũ (trước 12/12/2026) một
+    lần - khoá cũ chỉ an toàn khi chỉ có một tiến trình (VPS hiện chạy một); sau lần khởi động đầu nó rỗng nên các lần sau không làm gì."""
     cache = RedisCache()
     moved = 0
-    # Job đang chạy dở lúc tiến trình trước dừng: trả về đúng hàng của nó (hai hàng chung một khoá đang chạy nên phải phân theo loại).
-    scratch = JobQueue(youtube_job.PROCESSING_KEY, f"{youtube_job.PROCESSING_KEY}:recover")
-    while True:
-        raw, request = scratch.claim(cache)
-        if raw is None:
-            break
-        kind = request.get("type") if isinstance(request, dict) else None
-        queue = youtube_job.COMMENTS_QUEUE if kind == "comments" else youtube_job.SEARCH_QUEUE
-        cache.requeue_claim(scratch.processing, queue.key, raw)
-        moved += 1
+    for processing_key in (youtube_job.PROCESSING_KEY, youtube_job.LEGACY_PROCESSING_KEY):
+        # Hai hàng chờ chung một khoá đang chạy nên phải phân theo loại job để trả về đúng hàng của nó.
+        scratch = JobQueue(processing_key, f"{processing_key}:recover")
+        while True:
+            raw, request = scratch.claim(cache)
+            if raw is None:
+                break
+            kind = request.get("type") if isinstance(request, dict) else None
+            queue = youtube_job.COMMENTS_QUEUE if kind == "comments" else youtube_job.SEARCH_QUEUE
+            cache.requeue_claim(scratch.processing, queue.key, raw)
+            moved += 1
     if moved:
         logger.warning("youtube_requests_recovered", count=moved)
 
@@ -386,37 +392,92 @@ async def run_youtube_lane(lane: int) -> None:
 # Mỗi worker phải xin chỗ ở bộ giới hạn dùng chung (runtime/tiktok_slots.py, đổi được ở dashboard) TRƯỚC khi lấy job, nên số job chạy
 # thật = min(giới hạn, số worker) và không phụ thuộc số partition. Worker nào hết chỗ thì đứng chờ, job nằm yên trong hàng đợi.
 # Một hàng đợi duy nhất, vào trước ra trước (LPUSH + LMOVE từ đầu kia), giữ đúng thứ tự đến của Kafka.
-TIKTOK_QUEUE = JobQueue(TIKTOK_QUEUE_KEY)
+# Worker đánh số từ 1 (làn 0 trùng khoá crawl_job:tiktok với vòng Kafka). Danh sách đang chạy riêng theo instance để restart một tiến
+# trình không trả nhầm job tiến trình khác đang chạy.
+TIKTOK_PROCESSING_KEY = f"{TIKTOK_QUEUE_KEY}:processing:{lanes.INSTANCE_ID}"
+TIKTOK_QUEUE = JobQueue(TIKTOK_QUEUE_KEY, TIKTOK_PROCESSING_KEY)
 TIKTOK_IDLE_POLL_SECONDS = 3
+# Khoá độc quyền theo định danh job (từ khoá / bài / kênh): hai worker không chạy cùng lúc cùng một thứ (hai lượt cào cùng từ khoá
+# tranh nhau tập video đã gửi và cùng đốt proxy). Job gặp khoá đang bị giữ được xếp lại cuối hàng, worker nghỉ chừng này giây.
+TIKTOK_LOCK_KEY_TMPL = "crawl_tiktok:lock:{identity}"
+TIKTOK_LOCK_PATTERN = "crawl_tiktok:lock:*"
+TIKTOK_LOCK_TTL_SECONDS = proxy_provider.LANE_PORT_TTL_SECONDS  # dài hơn job lâu nhất, như cổng lane
+TIKTOK_BUSY_REQUEUE_SECONDS = 1.0
+
+
+def tiktok_job_identity(request: dict) -> str | None:
+    """Định danh để khoá độc quyền: bình luận theo bài, video kênh theo kênh, còn lại (tìm kiếm / hashtag) theo keyword_id (không có
+    thì theo chuỗi từ khoá). None = không đủ thông tin, không khoá."""
+    kind = request.get("type") or "search"
+    if kind == "comments":
+        value = request.get("post_id") or request.get("video_id")
+    elif kind == "channel_videos":
+        value = request.get("sec_uid") or request.get("username")
+    else:
+        value = request.get("keyword_id") or request.get("keyword")
+    if not value:
+        return None
+    return f"{kind}:{value}"
+
+
+def _tiktok_lock_owner(lane: int) -> str:
+    return f"{lanes.INSTANCE_ID}:{lane}"
 
 
 def recover_tiktok_queue() -> None:
-    moved = TIKTOK_QUEUE.recover(RedisCache())
+    """Lúc khởi động: trả job TikTok đang chạy dở của CHÍNH instance này về hàng đợi, xoá khoá độc quyền và khoá "job đang chạy" còn
+    sót của nó. Danh sách đang chạy chung cũ (trước 12/12/2026) cũng được trả một lần - chỉ an toàn khi chỉ có một tiến trình (VPS
+    hiện chạy một); sau lần khởi động đầu nó rỗng nên các lần sau không làm gì."""
+    cache = RedisCache()
+    moved = TIKTOK_QUEUE.recover(cache)
+    moved += JobQueue(TIKTOK_QUEUE_KEY, TIKTOK_LEGACY_PROCESSING_KEY).recover(cache)
     if moved:
         logger.warning("tiktok_requests_recovered", count=moved)
+    for key in cache.scan_keys(TIKTOK_LOCK_PATTERN):
+        owner = cache.get(key)
+        if isinstance(owner, str) and owner.startswith(f"{lanes.INSTANCE_ID}:"):
+            cache.delete_if_equals(key, owner)
+    # Khoá "job đang chạy" không hậu tố là của vòng Kafka cũ (làn 0): không còn ai ghi, xoá để dashboard không hiện mãi.
+    cache.delete(CRAWL_JOB_KEY_TMPL.format(platform="tiktok"))
 
 
-async def _requeue_tiktok_after_exhaustion(cache: RedisCache, request: dict) -> None:
+async def _requeue_tiktok_after_exhaustion(cache: RedisCache, raw: str, request: dict) -> bool:
     """Job TikTok cạn proxy / không có cổng lease (exit 75): xếp lại CUỐI hàng đợi Redis với bộ đếm "_proxy_exhausted_retries"
     tăng thêm, như đường Kafka của các nền tảng khác (loop._requeue_after_proxy_exhaustion); chạm trần exhausted_max_requeues thì
-    bỏ cuộc và báo Telegram."""
+    bỏ cuộc và báo Telegram. Gỡ khỏi danh sách đang chạy và đẩy bản mới là MỘT script Lua nguyên tử nên crash giữa chừng không mất job.
+    True khi đã xếp lại (mục gốc đã được gỡ - chỗ gọi không cần ack nữa)."""
     retries = int(request.get("_proxy_exhausted_retries", 0))
     proxy_settings = await asyncio.to_thread(get_proxy_settings)
     if retries >= int(proxy_settings["exhausted_max_requeues"]):
         logger.error(
             "proxy_exhausted_requeue_gave_up", telegram=True, platform="tiktok", retries=retries, request=request
         )
-        return
+        return False
     # "_lane" là của worker vừa chạy: bỏ đi để lần sau worker nào lấy được cũng gắn lại, và dispatch không coi là đã qua hàng đợi.
     requeued = {key: value for key, value in request.items() if key != "_lane"}
     requeued["_proxy_exhausted_retries"] = retries + 1
-    await asyncio.to_thread(cache.lpush_json, TIKTOK_QUEUE.key, requeued)
+    replaced = await asyncio.to_thread(TIKTOK_QUEUE.requeue_replacing, cache, raw, requeued)
     logger.info("proxy_exhausted_requeued", platform="tiktok", retries=retries + 1, request=request)
+    return replaced
+
+
+async def _release_tiktok_job(cache: RedisCache, lock_key: str | None, lock_owner: str, skipped: bool) -> None:
+    """Nhả cổng proxy của lane (bỏ qua khi job bị bỏ qua mà lane chưa lease cổng nào), khoá độc quyền và chỗ trong bộ giới hạn - luôn
+    nhả đủ cả ba, kể cả khi một bước lỗi hoặc bị huỷ."""
+    try:
+        release_ports = True
+        if skipped:
+            release_ports = await asyncio.to_thread(tiktok_slots.lane_holds_ports)
+        await tiktok_slots.finish_job(release_ports)
+    finally:
+        if lock_key:
+            await asyncio.shield(asyncio.to_thread(cache.delete_if_equals, lock_key, lock_owner))
 
 
 async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
     """Một vòng của worker TikTok. Trả về "idle" (không có chỗ hoặc hàng đợi rỗng), "done" (đã chạy / bỏ qua xong),
-    "skipped" (bị Dừng / drain bỏ qua) hoặc "exhausted" (cạn proxy, đã xử lý xếp lại - chỗ gọi nghỉ theo backoff)."""
+    "skipped" (bị Dừng / drain bỏ qua), "busy" (cùng từ khoá / bài / kênh đang chạy ở worker khác, đã xếp lại cuối hàng) hoặc
+    "exhausted" (cạn proxy, đã xử lý xếp lại - chỗ gọi nghỉ theo backoff)."""
     if not await tiktok_slots.try_hold_slot():
         return "idle"
     try:
@@ -432,26 +493,49 @@ async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
         tiktok_slots.drop_slot()
         await asyncio.to_thread(TIKTOK_QUEUE.ack, cache, raw)
         return "done"
+    lock_key = None
+    lock_owner = _tiktok_lock_owner(lane)
+    identity = tiktok_job_identity(request)
+    if identity:
+        lock_key = TIKTOK_LOCK_KEY_TMPL.format(identity=identity)
+        try:
+            locked = await asyncio.to_thread(cache.set_nx, lock_key, lock_owner, TIKTOK_LOCK_TTL_SECONDS)
+        except BaseException:
+            tiktok_slots.drop_slot()
+            raise
+        if not locked:
+            # Cùng định danh đang chạy ở worker khác: trả về CUỐI hàng (không tính vào bộ đếm cạn proxy) và nhả chỗ.
+            tiktok_slots.drop_slot()
+            await asyncio.to_thread(TIKTOK_QUEUE.requeue, cache, raw)
+            logger.info("tiktok_job_busy_requeued", lane=lane, identity=identity, run_id=request.get("run_id"))
+            return "busy"
     outcome = "done"
+    skipped = False
+    retryable = False
     try:
-        # held_job nhả chỗ và cổng proxy của làn khi xong (kể cả lỗi hoặc bị huỷ).
-        async with tiktok_slots.held_job(True):
-            skipped = await handle_request({**request, "platform": "tiktok", "_lane": lane})
-        if skipped:
-            outcome = "skipped"
-    except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn làn
-        logger.error("crawl_request_error", platform="tiktok", error=exc, request=request)
-        if retryable_failure(exc):
-            await _requeue_tiktok_after_exhaustion(cache, request)
-            outcome = "exhausted"
+        try:
+            skipped = bool(await handle_request({**request, "platform": "tiktok", "_lane": lane}))
+        except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn làn
+            logger.error("crawl_request_error", platform="tiktok", error=exc, request=request)
+            retryable = retryable_failure(exc)
+    finally:
+        # Nhả khoá TRƯỚC khi xếp lại để worker khác lấy lại job không gặp lại chính khoá này.
+        await _release_tiktok_job(cache, lock_key, lock_owner, skipped)
+    if skipped:
+        outcome = "skipped"
+    acked = False
+    if retryable:
+        acked = await _requeue_tiktok_after_exhaustion(cache, raw, request)
+        outcome = "exhausted"
     # Không để trong finally: job bị huỷ giữa chừng phải còn nằm trong processing để lần khởi động sau trả về hàng đợi.
-    await asyncio.to_thread(TIKTOK_QUEUE.ack, cache, raw)
+    if not acked:
+        await asyncio.to_thread(TIKTOK_QUEUE.ack, cache, raw)
     return outcome
 
 
 async def run_tiktok_lane(lane: int) -> None:
-    """Worker TikTok số `lane`: lặp lấy job từ hàng đợi Redis (khi bộ giới hạn còn chỗ), chạy, nghỉ giữa hai job; cạn proxy thì xếp
-    lại job và nghỉ theo backoff tăng dần. Đặt worker_lane để cổng proxy và khoá "job đang chạy" của job gắn đúng làn này."""
+    """Worker TikTok số `lane` (từ 1): lặp lấy job từ hàng đợi Redis (khi bộ giới hạn còn chỗ), chạy, nghỉ giữa hai job; cạn proxy thì
+    xếp lại job và nghỉ theo backoff tăng dần. Đặt worker_lane để cổng proxy và khoá "job đang chạy" của job gắn đúng làn này."""
     lanes.set_worker_lane(lane)
     cache = RedisCache()
     # Khoá "job đang chạy" của làn còn sót từ tiến trình trước (dashboard hiện mãi "Đang thu thập" nếu không xoá).
@@ -466,6 +550,10 @@ async def run_tiktok_lane(lane: int) -> None:
             outcome = "idle"
         if outcome == "idle":
             await asyncio.sleep(TIKTOK_IDLE_POLL_SECONDS)
+            continue
+        if outcome == "busy":
+            # Nghỉ ngắn để không quay vòng gấp khi đầu hàng toàn job đang bị khoá.
+            await asyncio.sleep(TIKTOK_BUSY_REQUEUE_SECONDS)
             continue
         if outcome == "exhausted":
             # Backoff tăng dần theo số lần liên tiếp của làn này (như vòng Kafka), cùng cài đặt exhausted_* ở dashboard.

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from social_crawler.clients.redis import RedisCache
-from social_crawler.consumer.common import TIKTOK_QUEUE_KEY, CrawlJobFailed, CrawlJobSkipped, logger
+from social_crawler.consumer.common import TIKTOK_QUEUE_KEY, CrawlJobFailed, CrawlJobSkipped, QueueHandoffFailed, logger
 from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.jobs.accounts import _import_cookies, _nurture_accounts, _refresh_token
 from social_crawler.consumer.jobs.channel_videos import run_channel_videos_spider
@@ -50,6 +50,15 @@ def _mark_done(run_id: str | None) -> None:
         logger.warning("crawl_run_done_mark_failed", run_id=run_id)
 
 
+def _hand_off_to_redis_queue(queue_key: str, request: dict[str, Any]) -> None:
+    """Đẩy request vào hàng đợi Redis cho các worker. Redis lỗi thì raise QueueHandoffFailed (retryable) để vòng Kafka không commit
+    message - nếu nuốt lỗi rồi commit thì request mất hẳn."""
+    try:
+        RedisCache().lpush_json(queue_key, request)
+    except Exception as exc:
+        raise QueueHandoffFailed(f"could not hand request over to redis queue {queue_key}") from exc
+
+
 async def handle_request(request: dict[str, Any]) -> bool:
     """Trả về True khi request bị bỏ qua (Dừng / drain), để consumer lấy message Kafka kế tiếp
     mà không cần khoảng nghỉ giữa các request."""
@@ -69,7 +78,7 @@ async def handle_request(request: dict[str, Any]) -> bool:
     # đọc tiếp, nên số job song song không phụ thuộc số partition. Làn gọi lại hàm này với "_lane" đã gắn.
     if platform == "youtube" and "_lane" not in request:
         queue = youtube_job.COMMENTS_QUEUE_KEY if kind == "comments" else youtube_job.SEARCH_QUEUE_KEY
-        RedisCache().lpush_json(queue, request)
+        _hand_off_to_redis_queue(queue, request)
         return True
 
     # TikTok (12/12/2026): như YouTube - vòng Kafka chỉ chuyển message sang hàng đợi Redis rồi ack, các worker
@@ -77,7 +86,7 @@ async def handle_request(request: dict[str, Any]) -> bool:
     # Trước đây mỗi làn là một consumer Kafka và job cùng key tiktok:<keyword_id> dồn vào một partition nên chỉ chạy được 1 job.
     # Mục pending của job vẫn nằm đó (dashboard hiện "đang chờ") tới khi worker gọi start_task / finish_task.
     if platform == "tiktok" and "_lane" not in request:
-        RedisCache().lpush_json(TIKTOK_QUEUE_KEY, request)
+        _hand_off_to_redis_queue(TIKTOK_QUEUE_KEY, request)
         return True
 
     # Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): như YouTube - chuyển sang hàng đợi Redis, mỗi proxy một worker

@@ -210,6 +210,18 @@ class RedisCache:
         """
         return bool(self._client.eval(script, 2, self._key(processing_key), self._key(key), raw))
 
+    def replace_claim(self, processing_key: str, key: str, raw: str, new_value: Any) -> bool:
+        """Xếp lại một mục đã nhận dưới dạng MỚI (vd. tăng bộ đếm thử lại): gỡ `raw` khỏi processing_key và đẩy `new_value` vào CUỐI
+        hàng `key` trong cùng một script Lua, nên crash giữa chừng không để mất job (cũng không có bản trùng). False khi `raw` không còn
+        trong processing_key (đã được xử lý nơi khác) - khi đó không đẩy gì."""
+        script = """
+        if redis.call('LREM', KEYS[1], 1, ARGV[1]) == 0 then return 0 end
+        redis.call('LPUSH', KEYS[2], ARGV[2])
+        return 1
+        """
+        new_raw = json.dumps(new_value, ensure_ascii=False)
+        return bool(self._client.eval(script, 2, self._key(processing_key), self._key(key), raw, new_raw))
+
     def requeue_processing(self, processing_key: str, key: str) -> int:
         """Trả mọi phần tử còn trong processing_key (job đang chạy dở lúc tiến trình trước dừng) về CUỐI hàng (phía RPOP
         lấy ra trước) của `key`. Số phần tử đã trả."""

@@ -34,7 +34,7 @@ from social_crawler.db.proxies import list_proxies
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lane_budget
 from social_crawler.runtime.job_queue import JobQueue
-from social_crawler.runtime.lanes import worker_lane
+from social_crawler.runtime.lanes import INSTANCE_ID, worker_lane
 from social_crawler.runtime.pool import build_proxy_url
 from social_crawler.runtime.task_queue import is_platform_draining
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard
@@ -79,7 +79,10 @@ def active_lanes() -> int:
 
 SEARCH_QUEUE_KEY = "crawl_youtube:search"
 COMMENTS_QUEUE_KEY = "crawl_youtube:comments"
-PROCESSING_KEY = "crawl_youtube:processing"
+# Danh sách đang chạy riêng theo từng instance (12/12/2026): trước đây mọi tiến trình dùng chung một khoá nên restart một tiến trình
+# trả nhầm job tiến trình khác đang chạy về hàng đợi (và LREM có thể gỡ nhầm mục của tiến trình khác).
+LEGACY_PROCESSING_KEY = "crawl_youtube:processing"
+PROCESSING_KEY = f"{LEGACY_PROCESSING_KEY}:{INSTANCE_ID}"
 # Hai hàng chờ (tìm kiếm/kênh đi trước bình luận) dùng chung một khoá đang chạy.
 SEARCH_QUEUE = JobQueue(SEARCH_QUEUE_KEY, PROCESSING_KEY)
 COMMENTS_QUEUE = JobQueue(COMMENTS_QUEUE_KEY, PROCESSING_KEY)

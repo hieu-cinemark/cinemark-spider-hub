@@ -50,17 +50,26 @@ class Settings:
 
 def _make_limiter(settings: Settings, max_lanes: int = 4) -> TikTokSlotLimiter:
     # refresh_seconds=0: đọc lại cài đặt ở mỗi lần hỏi, để test đổi giới hạn tức thì.
-    return TikTokSlotLimiter(max_lanes, read_settings=settings.read, refresh_seconds=0, wait_seconds=0.05)
+    return TikTokSlotLimiter(max_lanes, read_settings=settings.read, refresh_seconds=0)
 
 
 async def _run_jobs(limiter: TikTokSlotLimiter, count: int, seconds: float, stats: dict) -> None:
+    """`count` worker, mỗi worker lặp xin chỗ (như queues._run_one_tiktok_job: không chiếm được thì nghỉ rồi thử lại) rồi chạy một job."""
+
     async def one_job():
-        async with limiter.slot():
+        while True:
+            await limiter.current_limit()
+            if limiter.try_acquire():
+                break
+            await asyncio.sleep(0.01)
+        try:
             stats["now"] += 1
             stats["peak"] = max(stats["peak"], stats["now"])
             await asyncio.sleep(seconds)
             stats["now"] -= 1
             stats["done"] += 1
+        finally:
+            limiter.release()
 
     await asyncio.gather(*[one_job() for _ in range(count)])
 
@@ -98,7 +107,7 @@ def test_limit_can_be_raised_at_runtime():
         assert stats["now"] == 1  # mới chỉ một job được chạy
         settings.explicit = 4
         await asyncio.sleep(0.15)
-        assert stats["now"] == 4  # lane đang chờ được chạy ngay khi giới hạn tăng
+        assert stats["now"] == 4  # worker đang chờ được chạy ngay khi giới hạn tăng
         await task
 
     asyncio.run(scenario())
@@ -124,33 +133,6 @@ def test_lowering_limit_keeps_running_jobs_and_blocks_new_ones():
     asyncio.run(scenario())
 
 
-def test_slot_is_released_when_job_fails():
-    async def scenario():
-        limiter = _make_limiter(Settings(explicit=1))
-        with pytest.raises(RuntimeError):
-            async with limiter.slot():
-                raise RuntimeError("job failed")
-        assert limiter.running == 0
-
-    asyncio.run(scenario())
-
-
-def test_waiting_lane_cancelled_does_not_take_a_slot():
-    async def scenario():
-        limiter = _make_limiter(Settings(explicit=1))
-        await limiter.acquire()
-        waiter = asyncio.create_task(limiter.acquire())
-        await asyncio.sleep(0.1)
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
-        assert limiter.running == 1
-        limiter.release()
-        assert limiter.running == 0
-
-    asyncio.run(scenario())
-
-
 def test_settings_read_failure_keeps_last_limit():
     async def scenario():
         settings = Settings(explicit=2)
@@ -164,14 +146,6 @@ def test_settings_read_failure_keeps_last_limit():
         assert await limiter.current_limit() == 2
 
     asyncio.run(scenario())
-
-
-def test_job_slot_is_noop_for_other_platforms():
-    async def scenario():
-        async with tiktok_slots.job_slot("threads"):
-            return True
-
-    assert asyncio.run(scenario()) is True
 
 
 def test_clamp_to_ports():
@@ -194,71 +168,11 @@ def test_limiter_limit_is_clamped_by_port_count():
     asyncio.run(scenario())
 
 
-def test_has_capacity_reflects_running_jobs():
-    async def scenario():
-        limiter = _make_limiter(Settings(explicit=1))
-        assert await limiter.has_capacity()
-        await limiter.acquire()
-        assert not await limiter.has_capacity()
-        limiter.release()
-        assert await limiter.has_capacity()
-
-    asyncio.run(scenario())
-
-
-def _patched_job_slot(monkeypatch, released: list):
+def _patched_limiter(monkeypatch, released: list):
     limiter = _make_limiter(Settings(explicit=1))
     monkeypatch.setattr(tiktok_slots, "_limiter", limiter)
     monkeypatch.setattr(tiktok_slots, "release_lane_ports", lambda: released.append(True))
     return limiter
-
-
-def test_job_slot_releases_slot_and_ports_on_success(monkeypatch):
-    released = []
-    limiter = _patched_job_slot(monkeypatch, released)
-
-    async def scenario():
-        async with tiktok_slots.job_slot("tiktok"):
-            assert limiter.running == 1
-
-    asyncio.run(scenario())
-    assert limiter.running == 0
-    assert released == [True]
-
-
-def test_job_slot_releases_slot_and_ports_on_error(monkeypatch):
-    released = []
-    limiter = _patched_job_slot(monkeypatch, released)
-
-    async def scenario():
-        with pytest.raises(RuntimeError):
-            async with tiktok_slots.job_slot("tiktok"):
-                raise RuntimeError("job failed")
-
-    asyncio.run(scenario())
-    assert limiter.running == 0
-    assert released == [True]
-
-
-def test_job_slot_releases_slot_and_ports_on_cancel(monkeypatch):
-    released = []
-    limiter = _patched_job_slot(monkeypatch, released)
-
-    async def scenario():
-        async def job():
-            async with tiktok_slots.job_slot("tiktok"):
-                await asyncio.sleep(10)
-
-        task = asyncio.create_task(job())
-        await asyncio.sleep(0.05)
-        assert limiter.running == 1
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(scenario())
-    assert limiter.running == 0
-    assert released == [True]
 
 
 def test_try_acquire_uses_cached_limit_without_awaiting():
@@ -288,26 +202,49 @@ def test_try_hold_slot_and_drop(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_held_job_releases_slot_and_ports_on_every_path(monkeypatch):
+def test_finish_job_releases_slot_and_ports(monkeypatch):
     released = []
-    limiter = _patched_job_slot(monkeypatch, released)
+    limiter = _patched_limiter(monkeypatch, released)
 
     async def scenario():
         assert await tiktok_slots.try_hold_slot()
-        async with tiktok_slots.held_job(True):
-            assert limiter.running == 1
-        assert limiter.running == 0
-        assert await tiktok_slots.try_hold_slot()
-        with pytest.raises(RuntimeError):
-            async with tiktok_slots.held_job(True):
-                raise RuntimeError("job failed")
-        assert limiter.running == 0
-        async with tiktok_slots.held_job(False):  # job sẽ bị bỏ qua: không giữ chỗ, không nhả gì
-            pass
+        await tiktok_slots.finish_job(True)
         assert limiter.running == 0
 
     asyncio.run(scenario())
-    assert released == [True, True]
+    assert released == [True]
+
+
+def test_finish_job_skips_port_release_when_asked(monkeypatch):
+    """Job bị bỏ qua trước khi bắt đầu: chỉ nhả chỗ, không đụng cổng proxy."""
+    released = []
+    limiter = _patched_limiter(monkeypatch, released)
+
+    async def scenario():
+        assert await tiktok_slots.try_hold_slot()
+        await tiktok_slots.finish_job(False)
+        assert limiter.running == 0
+
+    asyncio.run(scenario())
+    assert released == []
+
+
+def test_finish_job_releases_slot_even_if_port_release_fails(monkeypatch):
+    limiter = _make_limiter(Settings(explicit=1))
+    monkeypatch.setattr(tiktok_slots, "_limiter", limiter)
+
+    def broken():
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(tiktok_slots, "release_lane_ports", broken)
+
+    async def scenario():
+        assert await tiktok_slots.try_hold_slot()
+        with pytest.raises(RuntimeError):
+            await tiktok_slots.finish_job(True)
+        assert limiter.running == 0
+
+    asyncio.run(scenario())
 
 
 def test_unknown_port_count_keeps_previous_limit():

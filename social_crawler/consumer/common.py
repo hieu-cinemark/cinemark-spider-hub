@@ -44,6 +44,9 @@ PLATFORM_CONSUMER_GROUPS = {
 # Hàng đợi Redis của TikTok (12/12/2026): vòng Kafka của TikTok chỉ chuyển message vào đây (dispatch.handle_request), các worker
 # (consumer/queues.run_tiktok_lane) lấy ra chạy - số job song song không phụ thuộc số partition của crawl_requests.
 TIKTOK_QUEUE_KEY = "crawl_tiktok:queue"
+# Danh sách đang chạy riêng theo từng instance (consumer/queues.TIKTOK_PROCESSING_KEY): restart một tiến trình chỉ trả job của chính nó.
+# Khoá chung cũ (trước 12/12/2026) chỉ còn được đọc một lần lúc khởi động để trả job còn sót.
+TIKTOK_LEGACY_PROCESSING_KEY = "crawl_tiktok:queue:processing"
 
 
 def enabled_platforms() -> list[str]:
@@ -100,6 +103,11 @@ class TikTokSearchPaused(CrawlJobSkipped):
 class CrawlJobRetryable(Exception):
     """Lượt crawl hỏng vì hạ tầng, bản thân request không sao (item không publish được lên Kafka): consumer xếp lại như
     lỗi cạn proxy, không ghi dấu đã xong."""
+
+
+class QueueHandoffFailed(CrawlJobRetryable):
+    """Không chuyển được request vào hàng đợi Redis (YouTube / TikTok) vì Redis lỗi: vòng Kafka KHÔNG commit message, đọc lại đúng nó
+    sau một lúc (không tính vào bộ đếm cạn proxy)."""
 
 
 # Spider thoát 0 nhưng kết quả lượt crawl (core/crawl_outcome.py) nói khác: process.run_subprocess đổi sang các mã riêng

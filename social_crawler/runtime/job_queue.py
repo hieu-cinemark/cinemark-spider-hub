@@ -37,6 +37,10 @@ class JobQueue:
         """Trả đúng việc vừa nhận về hàng đợi (mặc định `key`) vì chưa chạy được (hết proxy, làn bị chặn...)."""
         return cache.requeue_claim(self.processing, destination or self.key, raw)
 
+    def requeue_replacing(self, cache: RedisCache, raw: str, new_request: Any) -> bool:
+        """Như requeue nhưng đẩy một bản MỚI của việc (vd. đã tăng bộ đếm thử lại) lên cuối `key`, nguyên tử cùng lúc gỡ `raw`."""
+        return cache.replace_claim(self.processing, self.key, raw, new_request)
+
     def recover(self, cache: RedisCache) -> int:
         """Trả mọi việc còn dở ở `processing` (tiến trình trước chết giữa chừng) về `key`; trả số việc đã trả."""
         return cache.requeue_processing(self.processing, self.key)
