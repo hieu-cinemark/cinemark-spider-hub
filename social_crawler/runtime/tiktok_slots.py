@@ -1,13 +1,15 @@
 """Giới hạn số job TikTok chạy cùng lúc trong một tiến trình consumer, đổi được từ dashboard không cần restart.
 
-Lúc khởi động luôn tạo TIKTOK_MAX_LANES task consumer TikTok (cùng group Kafka nên partition nào cũng có người đọc). Số job được
-chạy THẬT SỰ song song do bộ giới hạn này quyết định, đọc từ proxy_settings:
+Vòng Kafka của TikTok chỉ chuyển message sang hàng đợi Redis (consumer/dispatch.py, khoá TIKTOK_QUEUE_KEY); lúc khởi động luôn tạo
+TIKTOK_MAX_LANES worker (consumer/queues.run_tiktok_lane) lấy job từ hàng đợi đó, nên số job song song không phụ thuộc số partition
+của crawl_requests (trước 12/12/2026 mỗi lane là một consumer Kafka và job cùng key dồn vào một partition). Mỗi worker xin chỗ ở
+bộ giới hạn này TRƯỚC khi lấy job. Số job được chạy THẬT SỰ song song do bộ giới hạn quyết định, đọc từ proxy_settings:
 
   - `tiktok_lanes` > 0: đúng số đó; 0 = phần chia của `lanes_total` (runtime/lane_budget.py).
   - Luôn nằm trong [1, TIKTOK_MAX_LANES] và không vượt số cổng lease của nguồn tiktok_synthetic_provider (mỗi job một cổng riêng).
   - Đọc lại từ cài đặt tối đa mỗi REFRESH_SECONDS giây; hạ giới hạn không ngắt job đang chạy, chỉ chặn job mới bắt đầu.
 
-Lane vượt giới hạn giữ nguyên message đã lấy (không bỏ, chưa commit offset) và chờ tới khi có chỗ."""
+Worker vượt giới hạn không lấy job (job nằm yên trong hàng đợi Redis) và chờ tới khi có chỗ."""
 
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ WAIT_SECONDS = 5.0
 
 
 def max_lanes_from_env() -> int:
-    """Số task consumer TikTok tạo lúc khởi động: TIKTOK_MAX_LANES, không có thì TIKTOK_LANES (tên cũ), không có thì 4."""
+    """Số worker TikTok tạo lúc khởi động: TIKTOK_MAX_LANES, không có thì TIKTOK_LANES (tên cũ), không có thì 4."""
     raw = os.getenv("TIKTOK_MAX_LANES") or os.getenv("TIKTOK_LANES") or str(DEFAULT_MAX_LANES)
     return max(1, int(raw))
 
@@ -64,7 +66,7 @@ def read_lane_settings() -> tuple[int, int, int | None]:
 
 
 class TikTokSlotLimiter:
-    """Bộ giới hạn dùng chung cho mọi lane TikTok trong tiến trình (một vòng asyncio)."""
+    """Bộ giới hạn dùng chung cho mọi worker TikTok trong tiến trình (một vòng asyncio)."""
 
     def __init__(
         self,

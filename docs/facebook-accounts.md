@@ -154,7 +154,7 @@ cả nhóm. Mỗi tài khoản dùng một cửa sổ riêng tư mới hoặc m�
 | Biến | Mặc định | Ghi chú |
 |---|---|---|
 | `FACEBOOK_LANES` | 2 | Không lớn hơn số partition của `crawl_requests` |
-| `TIKTOK_MAX_LANES` | 4 | Số lane TikTok tối đa, cố định lúc khởi động (tên cũ `TIKTOK_LANES` vẫn được nhận). Số job chạy song song thật lấy từ dashboard (`tiktok_lanes`, 0 = tự chia từ `lanes_total`), không vượt giá trị này và không vượt số cổng lease của nguồn (cổng đầu tiên dành cho phiên đã đăng nhập, lane không dùng); đổi trên dashboard có hiệu lực sau tối đa ~90 giây (30s đọc lại + 60s cache cài đặt); mỗi tiến trình consume TikTok cần `CRAWLER_INSTANCE_ID` riêng; mỗi job giữ một cổng riêng của nguồn `tiktok_synthetic_provider`. Không lớn hơn số partition của `crawl_requests` và số cổng chưa ghim của nguồn đó |
+| `TIKTOK_MAX_LANES` | 4 | Số lane TikTok tối đa, cố định lúc khởi động (tên cũ `TIKTOK_LANES` vẫn được nhận). Số job chạy song song thật lấy từ dashboard (`tiktok_lanes`, 0 = tự chia từ `lanes_total`), không vượt giá trị này và không vượt số cổng lease của nguồn (cổng đầu tiên dành cho phiên đã đăng nhập, lane không dùng); đổi trên dashboard có hiệu lực sau tối đa ~90 giây (30s đọc lại + 60s cache cài đặt); mỗi tiến trình chạy worker TikTok cần `CRAWLER_INSTANCE_ID` riêng; mỗi job giữ một cổng riêng của nguồn `tiktok_synthetic_provider`. Không lớn hơn số cổng chưa ghim của nguồn đó (số partition của `crawl_requests` không còn giới hạn: worker đọc hàng đợi Redis `crawl_tiktok:queue`) |
 | `META_WARNING_REST_HOURS` | 12 | |
 | `FACEBOOK_BROWSER_DIRECT` | tắt | 1 = bootstrap mở trình duyệt không proxy, chỉ để thử trên máy người vận hành |
 | `FB_PAGE_FEED_TIME_FILTER` | 1 | 0 = lật bảng tin trang như cũ |

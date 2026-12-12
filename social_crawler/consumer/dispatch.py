@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from social_crawler.clients.redis import RedisCache
-from social_crawler.consumer.common import CrawlJobFailed, CrawlJobSkipped, logger
+from social_crawler.consumer.common import TIKTOK_QUEUE_KEY, CrawlJobFailed, CrawlJobSkipped, logger
 from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.jobs.accounts import _import_cookies, _nurture_accounts, _refresh_token
 from social_crawler.consumer.jobs.channel_videos import run_channel_videos_spider
@@ -70,6 +70,14 @@ async def handle_request(request: dict[str, Any]) -> bool:
     if platform == "youtube" and "_lane" not in request:
         queue = youtube_job.COMMENTS_QUEUE_KEY if kind == "comments" else youtube_job.SEARCH_QUEUE_KEY
         RedisCache().lpush_json(queue, request)
+        return True
+
+    # TikTok (12/12/2026): như YouTube - vòng Kafka chỉ chuyển message sang hàng đợi Redis rồi ack, các worker
+    # (consumer/queues.run_tiktok_lane) xin chỗ ở bộ giới hạn (runtime/tiktok_slots.py) rồi gọi lại hàm này với "_lane" đã gắn.
+    # Trước đây mỗi làn là một consumer Kafka và job cùng key tiktok:<keyword_id> dồn vào một partition nên chỉ chạy được 1 job.
+    # Mục pending của job vẫn nằm đó (dashboard hiện "đang chờ") tới khi worker gọi start_task / finish_task.
+    if platform == "tiktok" and "_lane" not in request:
+        RedisCache().lpush_json(TIKTOK_QUEUE_KEY, request)
         return True
 
     # Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): như YouTube - chuyển sang hàng đợi Redis, mỗi proxy một worker

@@ -41,6 +41,11 @@ PLATFORM_CONSUMER_GROUPS = {
 }
 
 
+# Hàng đợi Redis của TikTok (12/12/2026): vòng Kafka của TikTok chỉ chuyển message vào đây (dispatch.handle_request), các worker
+# (consumer/queues.run_tiktok_lane) lấy ra chạy - số job song song không phụ thuộc số partition của crawl_requests.
+TIKTOK_QUEUE_KEY = "crawl_tiktok:queue"
+
+
 def enabled_platforms() -> list[str]:
     """Vòng lặp nào chạy trên máy này (03/11/2026): Facebook có tài khoản chạy trên Mac, còn lại trên VPS, cùng Kafka/Redis - xem
     docs/facebook-local.md. Rỗng = tất cả. facebook_public gồm cả worker đọc page không đăng nhập. Tên sai thì dừng ngay: lặng lẽ

@@ -26,14 +26,13 @@ from social_crawler.consumer.gates import (
     pause_seconds,
     retryable_failure,
     stale_facebook_job,
-    wait_for_tiktok_slot,
     wait_out_public_hold,
     yield_partitions_while_no_account,
 )
 from social_crawler.consumer.jobs import public_page as public_page_job
 from social_crawler.consumer.jobs import threads_channel as threads_channel_job
 from social_crawler.consumer.jobs import youtube as youtube_job
-from social_crawler.consumer.process import published_before_stop, sleep_interruptible
+from social_crawler.consumer.process import sleep_interruptible
 from social_crawler.consumer.queues import (
     PRIORITY_POLL_SECONDS,
     drain_priority_queue,
@@ -42,11 +41,13 @@ from social_crawler.consumer.queues import (
     recover_public_comments_queue,
     recover_public_pages_queue,
     recover_threads_channel_queue,
+    recover_tiktok_queue,
     recover_youtube_queue,
     run_one_idle_job,
     run_public_comments_worker,
     run_public_pages_worker,
     run_threads_channel_worker,
+    run_tiktok_lane,
     run_youtube_lane,
     wait_out_hourly_cap,
     wait_out_quiet_hours,
@@ -252,22 +253,10 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
                 if message.timestamp and "published_at" not in request:
                     # Message chưa mang thời điểm publish (hàng tồn từ bản cinemark-api cũ) vẫn so được với mốc Dừng.
                     request = {**request, "published_at": message.timestamp / 1000}
-                # TikTok: chiếm chỗ của bộ giới hạn dùng chung (runtime/tiktok_slots.py) khi message còn nằm trong tay, chưa commit.
-                # Job sắp bị bỏ qua (Dừng / drain) không cần chỗ: handle_request bỏ nó ngay.
-                holds_slot = False
-                if platform == "tiktok" and not _skipped_without_running(platform, request):
-                    holds_slot = await tiktok_slots.try_hold_slot()
-                    if not holds_slot:
-                        # Đủ số job TikTok cùng lúc: trả message về vị trí cũ (chưa commit), tạm dừng nhưng vẫn poll để giữ chỗ
-                        # trong group tới khi có chỗ, rồi đọc lại nó.
-                        consumer.seek(TopicPartition(message.topic, message.partition), message.offset)
-                        await wait_for_tiktok_slot(consumer, platform)
-                        continue
                 skipped = False
                 proxy_exhausted = False
                 try:
-                    async with tiktok_slots.held_job(holds_slot):
-                        skipped = await handle_request(request)
+                    skipped = await handle_request(request)
                 except Exception as exc:  # noqa: BLE001 - một request lỗi không được giết cả consumer
                     # Một request lỗi không được giết cả consumer - log rồi chuyển sang cái kế tiếp.
                     logger.error("crawl_request_error", platform=platform, error=exc, request=request)
@@ -314,10 +303,10 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
                 if platform == "youtube":
                     # YouTube không dùng tài khoản; giãn cách nằm trong job (proxy xoay gắn sau) - không nghỉ giữa các job.
                     continue
-                if request.get("type") == "comments" and platform not in ("tiktok", "facebook_public"):
+                if request.get("type") == "comments" and platform != "facebook_public":
                     # Comment Threads chỉ là curl_cffi thường - bỏ khoảng nghỉ giữa các request để một lô 100 bài không
-                    # bị các lần chờ rảnh rỗi chiếm phần lớn thời gian. Comment TikTok mở một trình duyệt Patchright thật
-                    # cho mỗi job (xem tiktok/features/comments/comments.py), nên chúng rơi xuống khoảng nghỉ bên dưới.
+                    # bị các lần chờ rảnh rỗi chiếm phần lớn thời gian. (Comment TikTok đi qua worker Redis, có khoảng nghỉ
+                    # riêng trong consumer/queues.run_tiktok_lane.)
                     continue
                 # Xem pause_seconds ở trên - một khoảng nghỉ trước khi lấy thứ kế
                 # tiếp trong hàng đợi *của nền tảng này*, không phải trước request đầu tiên của một lô mới
@@ -340,16 +329,6 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
         await requeue_publisher.stop()
 
 
-def _skipped_without_running(platform: str, request: dict[str, Any]) -> bool:
-    """Request này sẽ bị handle_request bỏ qua ngay (message cũ hơn lần Dừng, hoặc nền tảng đang drain mà request không có
-    bypass_drain) - không cần giữ chỗ cho nó, và không được kẹt chờ chỗ khi đang Dừng."""
-    if request.get("type") in ("refresh_token", "cookie_import"):
-        return False
-    if published_before_stop(request, platform):
-        return True
-    return not request.get("bypass_drain") and is_platform_draining(platform)
-
-
 async def _run_platform_consumer(platform: str, group_id: str, lane: int | None = None) -> None:
     """Khởi động lại _run_platform_consumer_once với consumer mới mỗi khi nó kết thúc vì
     KafkaError, thay vì để một trục trặc Kafka tạm thời của một nền tảng hạ luôn vòng lặp của
@@ -358,7 +337,7 @@ async def _run_platform_consumer(platform: str, group_id: str, lane: int | None 
     sau một lần dừng có chủ đích (True) hoặc sau _CONSUMER_RESTART_MAX_ATTEMPTS lần khởi
     động lại trong _CONSUMER_RESTART_WINDOW_SECONDS mà không có trọn một khoảng chạy sạch ở
     giữa."""
-    # contextvar riêng của task này - job trong làn Facebook dùng đúng tài khoản của làn. Làn TikTok chỉ đặt worker_lane.
+    # contextvar riêng của task này - job trong làn Facebook dùng đúng tài khoản của làn. Chỉ đặt worker_lane cho các nền tảng khác.
     lanes.set_current_lane(lane if platform == "facebook" else None)
     lanes.set_worker_lane(lane)
     restart_times: list[float] = []
@@ -420,11 +399,10 @@ async def run() -> None:
     for platform, group_id in PLATFORM_CONSUMER_GROUPS.items():
         if platform not in enabled:
             continue
-        lane_count = {"facebook": lanes.LANES, "tiktok": tiktok_slots.max_lanes_from_env()}.get(platform, 1)
-        if platform == "facebook" or lane_count > 1:
-            # Làn song song (runtime/lanes.py): N consumer cùng group. Facebook: mỗi làn một tài khoản; TikTok: luôn tạo đủ
-            # TIKTOK_MAX_LANES task, số job chạy thật do runtime/tiktok_slots.py giới hạn (dashboard), mỗi job một cổng proxy riêng.
-            for lane in range(lane_count):
+        # Chỉ Facebook có nhiều consumer Kafka (mỗi làn một tài khoản). TikTok, YouTube... một consumer: TikTok chuyển message sang
+        # hàng đợi Redis cho các worker bên dưới (số job chạy thật do runtime/tiktok_slots.py giới hạn, dashboard đổi được).
+        if platform == "facebook":
+            for lane in range(lanes.LANES):
                 task = asyncio.create_task(
                     _run_platform_consumer(platform, group_id, lane), name=f"{platform}-lane-{lane}"
                 )
@@ -440,6 +418,11 @@ async def run() -> None:
         for slot in range(public_page_job.MAX_WORKERS):
             name = f"public-pages-{slot}"
             tasks[asyncio.create_task(run_public_pages_worker(slot), name=name)] = name
+    if "tiktok" in enabled:
+        await asyncio.to_thread(recover_tiktok_queue)
+        for lane in range(tiktok_slots.max_lanes_from_env()):
+            name = f"tiktok-lane-{lane}"
+            tasks[asyncio.create_task(run_tiktok_lane(lane), name=name)] = name
     if "youtube" in enabled:
         await asyncio.to_thread(recover_youtube_queue)
         for lane in range(youtube_job.MAX_LANES):

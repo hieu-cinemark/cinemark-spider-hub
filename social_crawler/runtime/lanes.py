@@ -36,7 +36,7 @@ from social_crawler.spiders.facebook.auth.accounts import account_key as fb_acco
 logger = get_logger(__name__)
 
 LANES = max(1, int(os.getenv("FACEBOOK_LANES", "2")))
-# Lane TikTok: số task consumer lúc khởi động là TIKTOK_MAX_LANES (runtime/tiktok_slots.py; TIKTOK_LANES là tên cũ), số job chạy
+# Lane TikTok: số worker đọc hàng đợi Redis lúc khởi động là TIKTOK_MAX_LANES (runtime/tiktok_slots.py; TIKTOK_LANES là tên cũ), số job chạy
 # thật song song đổi được ở dashboard (proxy_settings.tiktok_lanes). Job TikTok dùng danh tính khách, không dùng tài khoản,
 # nên lane chỉ giữ port proxy của nó (xem clients/proxy_provider.lease_proxy) - không chia sẻ trạng thái tài khoản với các
 # lane Facebook ở trên.
