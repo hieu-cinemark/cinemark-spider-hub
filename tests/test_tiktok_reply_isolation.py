@@ -37,6 +37,7 @@ def _spider(monkeypatch):
     monkeypatch.setattr(mod, "TikTokCommentClient", _Client)
     monkeypatch.setattr(mod, "extract_comments", lambda data, parent_comment_id=None: data.get("comments", []))
     monkeypatch.setattr(mod, "TikTokCommentItem", lambda **kw: kw)
+    monkeypatch.setattr(mod, "get_setting", lambda key: 0)  # segments + Android mode: tắt
     spider = mod.TikTokCommentsSpider(video_id="v1", video_url="https://www.tiktok.com/@a/video/v1", dedupe="false")
     spider._kafka = _Kafka()
     return spider

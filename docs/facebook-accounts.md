@@ -167,3 +167,24 @@ cả nhóm. Mỗi tài khoản dùng một cửa sổ riêng tư mới hoặc m�
 - Muốn giữ hành vi cũ: đặt `tiktok_lanes = 1` ở dashboard (không cần restart).
 - Deploy cinemark-api trước (khoá `tiktok_lanes`), rồi restart spider-hub-crawl một lần. Nếu `.env` VPS còn `TIKTOK_LANES=1` thì max vẫn là 1: xoá hoặc đổi.
 - Lane không xin được cổng thì job được xếp lại với backoff (không báo Telegram).
+
+## Pool tài khoản + proxy (12/2026)
+
+Mỗi tài khoản và mỗi proxy có cột `pool_id` (bảng `proxy_pools`, một pool thuộc đúng một nền tảng). Quy tắc:
+
+- Tài khoản CHỈ dùng proxy cùng pool; không bao giờ mượn proxy của pool khác. Pool hết proxy rảnh thì job xếp lại (exit 75).
+- Tài khoản không có pool thì KHÔNG chạy: không được chọn để crawl / đăng nhập / nuôi / bootstrap; chỉ định đích danh thì dừng với
+  `AccountHasNoPoolError` (log `account_has_no_pool`, không xếp lại). Gán tài khoản vào pool trên dashboard để chạy lại.
+- Luồng khách không dùng tài khoản (post_metrics, bình luận công khai, khám phá Facebook công khai, TikTok synthetic) không đổi.
+
+Thứ tự triển khai (đúng thứ tự này, nếu không FB/Threads/TikTok dừng):
+
+1. cinemark: áp migration config `0001_proxy_pools.sql` (thêm `pool_id`, bảng `proxy_pools`, seed pool "Mặc định"). Trên cinemark chạy
+   `node scripts/db/mark-baseline-applied.mjs cinemark-config-db --apply` rồi
+   `npx wrangler d1 migrations apply cinemark-config-db --remote` TRƯỚC khi deploy cinemark-api và spider-hub (theo thứ tự cinemark ->
+   cinemark-api -> spider-hub).
+2. cinemark-api: deploy (đọc/ghi `pool_id`, route `/settings/proxy-pools`).
+3. spider-hub: deploy.
+
+Migration tự seed mỗi nền tảng đang có tài khoản hoặc proxy một pool `pool_default_<platform>` tên "Mặc định" (trừ proxy `public`/`all`) và
+gán mọi tài khoản + proxy hiện có vào đó, nên sau deploy mọi thứ chạy như cũ cho tới khi người vận hành chia lại pool.

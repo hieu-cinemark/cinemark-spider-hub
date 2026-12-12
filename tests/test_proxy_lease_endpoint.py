@@ -53,29 +53,29 @@ def test_endpoint_normalises_scheme_credentials_and_case():
 
 def test_two_rows_on_the_same_endpoint_are_one_lease(monkeypatch):
     rows = [_row(12, "42.1.92.100:8001"), _row(16, "http://42.1.92.100:8001"), _row(18, "14.225.42.25:34394")]
-    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform: rows)
+    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform, pool_id: rows)
     monkeypatch.setattr(proxy_lease, "_mark_used", lambda proxy_id: None)
     cache = _Cache()
 
-    first = proxy_lease.claim("facebook", "acc1", cache)
-    second = proxy_lease.claim("facebook", "acc2", cache)
+    first = proxy_lease.claim("facebook", "acc1", cache, pool_id="pool_a")
+    second = proxy_lease.claim("facebook", "acc2", cache, pool_id="pool_a")
 
     assert first["id"] == 12
     # #16 cùng cổng với #12 đang được acc1 giữ: acc2 phải sang cổng khác.
     assert second["id"] == 18
-    assert proxy_lease.claim("facebook", "acc3", cache) is None
+    assert proxy_lease.claim("facebook", "acc3", cache, pool_id="pool_a") is None
     proxy_lease.release(first, "acc1", cache)
-    assert proxy_lease.claim("facebook", "acc3", cache)["id"] == 12
+    assert proxy_lease.claim("facebook", "acc3", cache, pool_id="pool_a")["id"] == 12
 
 
 def test_same_host_different_ports_are_different_endpoints(monkeypatch):
     rows = [_row(1, "gw.provider.net:10001"), _row(2, "gw.provider.net:10002")]
-    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform: rows)
+    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform, pool_id: rows)
     monkeypatch.setattr(proxy_lease, "_mark_used", lambda proxy_id: None)
     cache = _Cache()
 
-    assert proxy_lease.claim("facebook", "acc1", cache)["id"] == 1
-    assert proxy_lease.claim("facebook", "acc2", cache)["id"] == 2
+    assert proxy_lease.claim("facebook", "acc1", cache, pool_id="pool_a")["id"] == 1
+    assert proxy_lease.claim("facebook", "acc2", cache, pool_id="pool_a")["id"] == 2
 
 
 def test_touch_and_release_use_the_endpoint_key():
@@ -94,15 +94,15 @@ def test_recording_a_proxy_outcome_mid_job_keeps_the_lease(monkeypatch):
     from social_crawler.runtime import pool
 
     rows = [_row(12, "42.1.92.100:8001")]
-    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform: rows)
+    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform, pool_id: rows)
     monkeypatch.setattr(proxy_lease, "_mark_used", lambda proxy_id: None)
     monkeypatch.setattr(pool, "record_proxy_outcome", lambda *a, **k: None)
     cache = _Cache()
     monkeypatch.setattr(proxy_lease, "RedisCache", lambda: cache)
 
-    proxy = proxy_lease.claim("facebook", "acc1", cache)
+    proxy = proxy_lease.claim("facebook", "acc1", cache, pool_id="pool_a")
     pool.release_proxy(proxy, success=True, keep_lease=True)
-    assert proxy_lease.claim("facebook", "acc2", cache) is None
+    assert proxy_lease.claim("facebook", "acc2", cache, pool_id="pool_a") is None
 
     proxy_lease.release(proxy, "acc1", cache)
-    assert proxy_lease.claim("facebook", "acc2", cache) is not None
+    assert proxy_lease.claim("facebook", "acc2", cache, pool_id="pool_a") is not None

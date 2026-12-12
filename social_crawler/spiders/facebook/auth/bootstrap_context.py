@@ -99,12 +99,18 @@ def _get_authenticated_context(
         if account is None:
             raise RuntimeError(f"No facebook account matching {prefer_account!r}")
         account_key = normalize_account_key(account.get("email") or account["id"])
+        # Tài khoản chỉ định đích danh (đăng nhập tay / khôi phục) cũng phải thuộc một pool, kể cả khi bỏ qua proxy.
+        pool.require_account_pool("facebook", account_key)
     else:
         account = next_account()
         if account is not None:
             account_key = normalize_account_key(account.get("email") or account["id"])
-        else:
+        elif force_manual:
+            # Chỉ đăng nhập tay (--manual) mới được dùng slot "default" không có dòng tài khoản; ngoài ra không chạy tài khoản
+            # nào không có pool và không có giữ chỗ proxy.
             account_key = DEFAULT_ACCOUNT_KEY
+        else:
+            pool.raise_no_account_available("facebook")
 
     # Giữ tới hết tiến trình; job khác / đăng nhập tay cùng tài khoản phải chờ (runtime/account_lease.py).
     if account is not None:

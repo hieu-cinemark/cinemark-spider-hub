@@ -116,7 +116,7 @@ def test_override_refuses_a_port_another_account_is_using(monkeypatch):
     cache = _Cache()
     cache.d["proxy_lease:203.0.113.10:8159"] = "someone-else"
     _common(monkeypatch, cache)
-    monkeypatch.setattr(script, "proxy_by_port", lambda platform, port: dict(PROXY))
+    monkeypatch.setattr(script, "proxy_by_port", lambda platform, port, pool_id: dict(PROXY))
 
     with pytest.raises(SystemExit):
         script.main(["129", "--proxy-port", "8159"])
@@ -125,7 +125,7 @@ def test_override_refuses_a_port_another_account_is_using(monkeypatch):
 def test_override_does_not_launch_when_same_proxy_is_already_open(monkeypatch):
     cache = _Cache()
     _common(monkeypatch, cache)
-    monkeypatch.setattr(script, "proxy_by_port", lambda platform, port: {**PROXY, "url": "h:8159"})
+    monkeypatch.setattr(script, "proxy_by_port", lambda platform, port, pool_id: {**PROXY, "url": "h:8159"})
     monkeypatch.setattr(
         script, "running_chrome_commands", lambda: ["Chrome --user-data-dir=/p/other --proxy-server=http://h:8159"]
     )
@@ -144,10 +144,44 @@ def test_missing_or_ambiguous_proxy_does_not_fall_back(monkeypatch, rows):
     connection.execute.return_value.fetchall.return_value = rows
     monkeypatch.setattr(script, "connect", lambda: connection)
     with pytest.raises(ValueError, match="expected exactly one"):
-        script.proxy_by_port("facebook", 8159)
+        script.proxy_by_port("facebook", 8159, "pool_x")
 
 
 def test_proxy_override_requires_one_explicit_account():
     with pytest.raises(SystemExit) as exc:
         script.main(["--proxy-port", "8159"])
     assert exc.value.code == 2
+
+
+def test_proxy_by_port_filters_by_pool_and_refuses_account_without_pool(monkeypatch):
+    connection = Mock()
+    connection.__enter__ = Mock(return_value=connection)
+    connection.__exit__ = Mock(return_value=False)
+    connection.execute.return_value.fetchall.return_value = [PROXY]
+    monkeypatch.setattr(script, "connect", lambda: connection)
+    monkeypatch.setattr(script, "proxy_row", lambda row: row)
+
+    script.proxy_by_port("facebook", 8159, "pool_x")
+
+    sql, params = connection.execute.call_args.args
+    assert "pool_id = %s" in sql
+    assert params == ("facebook", "pool_x", "%:8159")
+    with pytest.raises(script.AccountHasNoPoolError):
+        script.proxy_by_port("facebook", 8159, None)
+
+
+def test_account_without_pool_is_skipped_and_nothing_is_launched(monkeypatch, capsys):
+    cache = _Cache()
+    _common(monkeypatch, cache)
+
+    def no_pool(row, port, cache):
+        raise script.AccountHasNoPoolError("no pool")
+
+    monkeypatch.setattr(script, "claim_proxy_for", no_pool)
+    launch = Mock()
+    monkeypatch.setattr(script.subprocess, "run", launch)
+
+    assert script.main(["129"]) == 0
+    launch.assert_not_called()
+    assert "BỎ QUA" in capsys.readouterr().out
+    assert cache.d == {}

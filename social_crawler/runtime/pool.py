@@ -20,6 +20,10 @@ acquire_proxy_for_account() (13/11/2026): mọi proxy là proxy xoay, chia theo 
 các tài khoản - không còn ghim cố định tài khoản<->proxy. Trong lúc job chạy proxy chỉ phục vụ tài khoản của job; danh sách của
 hết proxy trống thì job chờ, không mượn proxy của nền tảng khác - xem runtime/proxy_lease.py. Chỗ gọi truyền required=True để không bao
 giờ âm thầm chạy không proxy (ProxyPoolExhaustedError -> job xếp lại).
+
+Pool tài khoản + proxy (12/2026, cột pool_id trên platform_accounts / platform_proxies; KHÔNG liên quan tới "pool" circuit-breaker
+của module này): tài khoản không có pool thì không bao giờ được chọn / chạy (AccountHasNoPoolError, không xếp lại), và chỉ dùng
+proxy cùng pool. Luồng khách không dùng tài khoản (claim_proxy, proxy public, post_metrics...) không đổi.
 """
 
 from __future__ import annotations
@@ -32,7 +36,15 @@ from curl_cffi import requests as curl_requests
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants import META_PLATFORMS
 from social_crawler.core.logger import get_logger
-from social_crawler.db.accounts import Account, claim_account, has_enabled_accounts, record_account_outcome
+from social_crawler.db import d1
+from social_crawler.db.accounts import (
+    Account,
+    claim_account,
+    count_enabled_accounts_without_pool,
+    get_account_pool_id,
+    has_enabled_accounts,
+    record_account_outcome,
+)
 from social_crawler.db.proxies import (
     ProxyRow,
     claim_proxy,
@@ -40,6 +52,9 @@ from social_crawler.db.proxies import (
     record_proxy_outcome,
 )
 from social_crawler.runtime import proxy_lease
+from social_crawler.runtime.proxy_lease import AccountHasNoPoolError
+
+__all__ = ["AccountHasNoPoolError"]
 
 logger = get_logger(__name__)
 
@@ -113,7 +128,14 @@ def acquire_account(platform: str) -> Account | None:
 
     account = claim_account(platform, exclude=unwarmed_account_ids(platform))
     if account is None:
-        if has_enabled_accounts(platform):
+        without_pool = count_enabled_accounts_without_pool(platform)
+        pooled_exists = has_enabled_accounts(platform)
+        if without_pool and not pooled_exists:
+            # Có tài khoản đang bật nhưng không cái nào thuộc pool: cả nền tảng đứng, cần người gán pool trên dashboard.
+            logger.error("all_enabled_accounts_without_pool", telegram=True, platform=platform, count=without_pool)
+        elif without_pool:
+            logger.warning("accounts_without_pool_skipped", platform=platform, count=without_pool)
+        if pooled_exists:
             logger.error(
                 "account_pool_exhausted",
                 platform=platform,
@@ -122,6 +144,18 @@ def acquire_account(platform: str) -> Account | None:
         return None
     logger.debug("account_acquired", platform=platform, account_id=account["id"])
     return account
+
+
+def raise_no_account_available(platform: str) -> None:
+    """Không bao giờ trả về: bootstrap gọi khi acquire_account() trả None ngoài chế độ đăng nhập tay - không có slot "default"
+    chạy thay (slot đó không có pool, không có giữ chỗ proxy). Còn tài khoản có pool nhưng đang cooldown/nuôi/checkpoint tạm
+    thì ProxyPoolExhaustedError (job xếp lại, chờ tài khoản hồi); chỉ có tài khoản chưa có pool thì AccountHasNoPoolError
+    (không xếp lại); không có tài khoản nào thì RuntimeError rõ ràng (không xếp lại)."""
+    if has_enabled_accounts(platform):
+        raise ProxyPoolExhaustedError(f"{platform}: no account is available right now (cooling down / warming up); retry later")
+    if count_enabled_accounts_without_pool(platform):
+        raise AccountHasNoPoolError(f"{platform}: every enabled account has no pool, so none of them may run")
+    raise RuntimeError(f"{platform}: no enabled account to run with; add one or use --manual for the manual login slot")
 
 
 def release_account(
@@ -159,16 +193,34 @@ def release_proxy(proxy: ProxyRow, *, success: bool, keep_lease: bool = False) -
         proxy_lease.release(proxy)
 
 
+def require_account_pool(platform: str, account_key: str) -> str:
+    """pool_id của tài khoản; raise AccountHasNoPoolError khi tài khoản không có pool (hoặc không có dòng nào) - job KHÔNG được
+    chạy và KHÔNG xếp lại. Không đọc được D1 thì raise ProxyPoolExhaustedError (xếp lại, không coi là "không có pool")."""
+    try:
+        pool_id = get_account_pool_id(platform, account_key)
+    except d1.D1Error as exc:
+        logger.error("account_pool_lookup_failed", platform=platform, account=account_key, error=exc)
+        raise ProxyPoolExhaustedError(f"{platform}: cannot read the pool of account {account_key!r}") from exc
+    if not pool_id:
+        logger.error("account_has_no_pool", platform=platform, account=account_key, action="acquire_proxy")
+        raise AccountHasNoPoolError(f"{platform}: account {account_key!r} has no pool, so it must not run")
+    return pool_id
+
+
 def acquire_proxy_for_account(platform: str, account_key: str | None, *, required: bool = False) -> ProxyRow | None:
-    """Proxy cho một job của tài khoản: luân phiên trong danh sách proxy của nền tảng, giữ riêng cho tài khoản trong lúc job
-    chạy, hết chỗ thì trả None (runtime/proxy_lease.py). Không có tài khoản (slot đăng nhập tay) thì
+    """Proxy cho một job của tài khoản: luân phiên trong danh sách proxy của POOL tài khoản đó, giữ riêng cho tài khoản trong lúc
+    job chạy, hết chỗ thì trả None (runtime/proxy_lease.py). Tài khoản không có pool: raise AccountHasNoPoolError. Không có tài khoản (slot đăng nhập tay) thì
     lấy proxy dùng lâu nhất chưa dùng lại của nền tảng, không giữ chỗ.
 
     required=True raise ProxyPoolExhaustedError thay vì trả None khi không còn proxy nào - job được xếp lại chờ proxy trống,
     không chạy bằng IP máy chủ."""
-    proxy = proxy_lease.claim(platform, account_key) if account_key else acquire_proxy(platform)
+    if account_key:
+        pool_id = require_account_pool(platform, account_key)
+        proxy = proxy_lease.claim(platform, account_key, pool_id=pool_id)
+    else:
+        proxy = acquire_proxy(platform)
     if proxy is None:
-        return _unavailable(platform, required)
+        return _unavailable(platform, required, account_key)
     return proxy
 
 
@@ -215,11 +267,16 @@ def check_login_egress(
     return ip
 
 
-def _unavailable(platform: str, required: bool) -> ProxyRow | None:
+def _unavailable(platform: str, required: bool, account_key: str | None = None) -> ProxyRow | None:
     """Lối thoát dùng chung của acquire_proxy_for_account mỗi khi không lấy được proxy dùng
-    được cho một tài khoản đã có (hoặc đang thiết lập) danh tính proxy. Chỉ raise khi
-    required=True *và* nền tảng này thực sự đã cấu hình proxy (platform_has_any_proxy) - một
-    nền tảng chưa bao giờ dùng proxy vẫn trả None dù thế nào, như trước khi có ghim cố định."""
+    được. required=True và có tài khoản (account_key) thì LUÔN raise - tài khoản đã thuộc pool không bao giờ chạy bằng IP thật,
+    kể cả khi nền tảng chưa có dòng proxy nào. Không có tài khoản (slot đăng nhập tay): chỉ raise khi required=True và nền tảng
+    là Meta hoặc đã cấu hình proxy (platform_has_any_proxy)."""
+    if required and account_key:
+        raise ProxyPoolExhaustedError(
+            f"{platform}: no usable proxy in the pool of account {account_key!r}, and running it unproxied would expose "
+            "the real server IP - refusing rather than doing that silently."
+        )
     if required and (platform in META_PLATFORMS or platform_has_any_proxy(platform)):
         raise ProxyPoolExhaustedError(
             f"{platform}: no usable proxy available for this account, and running it unproxied would expose "

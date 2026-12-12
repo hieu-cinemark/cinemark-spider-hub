@@ -24,6 +24,8 @@ _PROXY_FIELDS = "id, platform, proxy_url, username, password, login_use_proxy, i
 # strftime cho cooldown tính trong SQL: cùng độ rộng với d1.iso (SS.mmm + 000 = microsecond).
 _SQL_NOW_PLUS = "strftime('%Y-%m-%dT%H:%M:%f000+00:00', 'now', '+' || {minutes} || ' minutes')"
 _COOLDOWN_MAX_EXPONENT = 20
+# Tài khoản không có pool thì KHÔNG được chọn để chạy (crawl / đăng nhập / nuôi / bootstrap).
+_IN_POOL = "pool_id IS NOT NULL"
 _KEY_MATCH = "(lower(coalesce(email, '')) = lower(?) OR lower(account_id) = lower(?))"
 
 def _acct(row: dict[str, Any]) -> dict[str, str]:
@@ -52,7 +54,7 @@ def nurture_only_accounts(platform: str) -> dict[str, str | None]:
 def get_accounts(platform: str) -> list[dict[str, str]]:
     try:
         rows = d1.query(
-            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 "
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
             "AND (cooldown_until IS NULL OR cooldown_until <= ?) ORDER BY last_used_at ASC, id ASC",
             [platform, d1.iso()],
@@ -62,19 +64,24 @@ def get_accounts(platform: str) -> list[dict[str, str]]:
         return []
     return [_acct(row) for row in rows]
 
-def is_account_usable(platform: str, key: str) -> bool:
+def is_account_usable(platform: str, key: str, *, allow_default: bool = False) -> bool:
+    """allow_default=True chỉ dành cho luồng đăng nhập tay (slot "default" không có dòng tài khoản); mặc định "default" KHÔNG dùng được.
+    Lỗi D1 (kể cả thiếu cột pool_id trước khi migrate) thì đóng cửa: trả False và log, không chạy tiếp mù."""
     try:
         rows = d1.query(
-            "SELECT enabled, status, nurture_only FROM platform_accounts WHERE platform = ? "
+            "SELECT enabled, status, nurture_only, pool_id FROM platform_accounts WHERE platform = ? "
             "AND (lower(account_id) = ? OR lower(email) = ?) LIMIT 1",
             [platform, key, key],
         )
     except D1Error as exc:
         logger.error("db_is_account_usable_failed", platform=platform, account=key, error=exc)
-        return True
+        return False
     if not rows:
-        return key == "default"
+        return allow_default and key == "default"
     row = rows[0]
+    if row["pool_id"] is None:
+        logger.warning("account_has_no_pool", platform=platform, account=key, action="not_usable")
+        return False
     return (
         bool(row["enabled"]) and row["status"] != "checkpoint" and (platform == "facebook" or not row["nurture_only"])
     )
@@ -82,7 +89,7 @@ def is_account_usable(platform: str, key: str) -> bool:
 def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict[str, str]]:
     try:
         rows = d1.query(
-            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 "
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND status != 'checkpoint' AND (? OR cooldown_until IS NULL OR cooldown_until <= ?) "
             "ORDER BY last_used_at ASC, id ASC",
             [platform, int(include_cooldown), d1.iso()],
@@ -100,7 +107,7 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, s
     )
     try:
         rows = d1.query(
-            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND last_check_status = ?"
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} AND last_check_status = ?"
             + guard
             + " ORDER BY id ASC",
             [platform, status],
@@ -126,7 +133,7 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str
     try:
         rows = d1.query(
             "UPDATE platform_accounts SET last_used_at = ? WHERE id = ("
-            "SELECT id FROM platform_accounts WHERE platform = ? AND enabled = 1 "
+            f"SELECT id FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
             "AND (cooldown_until IS NULL OR cooldown_until <= ?) "
             "AND account_id NOT IN (SELECT value FROM json_each(?)) "
@@ -187,12 +194,36 @@ def session_setup_blocked(platform: str, needle: str) -> bool:
 def has_enabled_accounts(platform: str) -> bool:
     try:
         rows = d1.query(
-            "SELECT 1 AS found FROM platform_accounts WHERE platform = ? AND enabled = 1 LIMIT 1", [platform]
+            f"SELECT 1 AS found FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} LIMIT 1",
+            [platform],
         )
     except D1Error as exc:
         logger.error("db_has_enabled_accounts_failed", platform=platform, error=exc)
         return False
     return bool(rows)
+
+def count_enabled_accounts_without_pool(platform: str) -> int:
+    """Số tài khoản đang bật nhưng chưa thuộc pool nào (các tài khoản này không bao giờ được chọn để chạy)."""
+    try:
+        rows = d1.query(
+            "SELECT count(*) AS n FROM platform_accounts WHERE platform = ? AND enabled = 1 AND pool_id IS NULL",
+            [platform],
+        )
+    except D1Error as exc:
+        logger.error("db_count_accounts_without_pool_failed", platform=platform, error=exc)
+        return 0
+    return int(rows[0]["n"]) if rows else 0
+
+
+def get_account_pool_id(platform: str, needle: str) -> str | None:
+    """pool_id của một tài khoản theo khoá (email hoặc account_id). None = tài khoản không có pool HOẶC không có dòng nào.
+    Lỗi D1 được để lan ra (D1Error): chỗ gọi không được coi "không đọc được" là "không có pool"."""
+    rows = d1.query(
+        f"SELECT pool_id FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+        [platform, needle, needle],
+    )
+    return rows[0]["pool_id"] if rows else None
+
 
 # tài khoản: ghi
 
@@ -436,11 +467,12 @@ def record_proxy_failure(
 def mark_proxy_used(proxy_id: int) -> None:
     d1.query("UPDATE platform_proxies SET last_used_at = ? WHERE id = ?", [d1.iso(), proxy_id])
 
-def lease_candidates(platform: str) -> list[dict[str, Any]]:
+def lease_candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
+    """Proxy dùng được của đúng pool này (cùng nền tảng); proxy ngoài pool không bao giờ được đưa ra, kể cả khi nền tảng khác rảnh."""
     rows = d1.query(
-        f"SELECT {_PROXY_FIELDS} FROM platform_proxies WHERE enabled = 1 AND platform = ? "
+        f"SELECT {_PROXY_FIELDS} FROM platform_proxies WHERE enabled = 1 AND platform = ? AND pool_id = ? "
         "AND (cooldown_until IS NULL OR cooldown_until <= ?) ORDER BY last_used_at ASC",
-        [platform, d1.iso()],
+        [platform, pool_id, d1.iso()],
     )
     return [{**row, "login_use_proxy": bool(row["login_use_proxy"])} for row in rows]
 

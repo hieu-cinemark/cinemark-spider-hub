@@ -97,12 +97,25 @@ def refresh_identity(row_id: int, hashtag: str = "fyp", headless: bool | None = 
             "initial ttwid/msToken/s_v_web_id cookie from a real browser session first."
         )
 
+    # Tài khoản không có pool thì không chạy (kể cả qua cổng US tĩnh): bỏ qua có log, không làm hỏng cả lượt.
+    try:
+        pool.require_account_pool("tiktok", account["id"])
+    except pool.AccountHasNoPoolError:
+        logger.warning("account_identity_skipped_no_pool", platform="tiktok", row_id=row_id)
+        return
+
     storage_state = build_storage_state_from_cookies(account["cookie"])
 
     proxy = None
     # Cùng cổng US (giữ IP) mà phiên đăng nhập của TikTokClient dùng - xem nhánh không synthetic của client.py.
     us_port = proxy_provider.static_port(str(get_setting("tiktok_synthetic_provider")))
-    proxy_cfg = None if us_port is not None else pool.acquire_proxy_for_account("tiktok", account["id"])
+    proxy_cfg = None
+    if us_port is None:
+        try:
+            proxy_cfg = pool.acquire_proxy_for_account("tiktok", account["id"], required=True)
+        except pool.ProxyPoolExhaustedError as exc:
+            # Hết proxy trong pool: thoát bằng mã 75 để consumer xếp job lại, không chạy bằng IP máy chủ.
+            pool.abort_spider_for_network_error(exc)
     if us_port is not None:
         proxy = {
             "server": f"http://{us_port['host']}:{us_port['port']}",

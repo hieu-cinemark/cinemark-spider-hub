@@ -14,6 +14,7 @@ của mọi lớp con vẫn tự lo."""
 from __future__ import annotations
 
 import random
+import string
 import time
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -24,6 +25,9 @@ from social_crawler.clients import proxy_provider
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.tiktok import (
     ADAPTIVE_INTERVAL_MAX_SECONDS,
+    ANDROID_IMPERSONATE_TARGET,
+    ANDROID_STATIC_PARAMS,
+    ANDROID_UA,
     CURL_CFFI_IMPERSONATE_TARGET,
     CURL_CFFI_UA,
     HASHTAG_DETAIL_URL,
@@ -81,6 +85,13 @@ _ADAPTIVE_INTERVAL_DECAY_FACTOR = 0.85
 _ADAPTIVE_INTERVAL_TTL_SECONDS = 1800
 
 
+def generate_fake_ms_token(length: int = 107) -> str:
+    """msToken giả cho chế độ Android: chuỗi ngẫu nhiên cùng độ dài/bảng chữ cái với msToken thật (TikTok không kiểm tra
+    nó với registry nào, chỉ cần X-Gnarly khớp với query string)."""
+    alphabet = string.ascii_letters + string.digits + "_-"
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
 class TikTokBlockedError(RuntimeError):
     """TikTok trả về response rỗng/bị từ chối - cookie của tài khoản (ttwid/msToken/verifyFp)
     nhiều khả năng đã cũ, hoặc device_id/odin_id của nó mất tin cậy. Bắt lại danh tính của tài
@@ -118,9 +129,13 @@ class TikTokClient:
         require_login: bool = False,
         force_guest: bool = False,
         synthetic: bool = False,
+        android: bool = False,
     ):
         self._redis = redis_cache or RedisCache()
         self._synthetic = synthetic
+        # Chế độ app Android (chỉ cho danh tính synthetic): tham số/UA/impersonate của app, msToken giả, không GET trang chủ để
+        # lấy cookie và không cần warm_session. Xem ANDROID_* trong constants/tiktok.py.
+        self._android = bool(android and synthetic)
         # Trình duyệt gửi WebIdLastTime = lúc web id (ttwid) được tạo - cố định suốt phiên, ở quá
         # khứ - chứ không phải giờ hiện tại ở mỗi request.
         self._web_id_last_time = str(int(time.time()) - random.randint(60, 900))
@@ -156,7 +171,7 @@ class TikTokClient:
             self._device_id = _generate_synthetic_id()
             self._odin_id = _generate_synthetic_id()
             self._cookies: dict[str, str] = {}
-            self._ms_token = ""
+            self._ms_token = generate_fake_ms_token() if self._android else ""
             self._verify_fp = ""
             self._is_logged_in = False
             account_email = None
@@ -246,6 +261,9 @@ class TikTokClient:
             # phiên có cookie thật là tín hiệu checkpoint. Chỉ khi gói US chưa cấu hình mới dùng proxy đã ghim.
             us_port = proxy_provider.static_port(str(get_setting("tiktok_synthetic_provider")))
             try:
+                # Tài khoản không có pool thì không chạy, kể cả khi đi qua cổng US tĩnh (cổng đó chỉ là đường ra dùng chung
+                # ngoài pool, không thay cho việc tài khoản phải thuộc một pool). AccountHasNoPoolError cố ý không bị bắt ở đây.
+                pool.require_account_pool("tiktok", account["id"])
                 if us_port is not None:
                     proxy_cfg = {
                         "url": f"{us_port['host']}:{us_port['port']}",
@@ -285,10 +303,11 @@ class TikTokClient:
         # nhận thực tế, không phải thận trọng cho có: "chrome" trần cộng một UA khai một phiên bản
         # Chrome mà curl_cffi không có dấu vân tay TLS đã nhận response rỗng ở đúng từng request, bất
         # kể danh tính/IP).
-        self._session = curl_requests.Session(impersonate=CURL_CFFI_IMPERSONATE_TARGET, proxies=proxy)
+        impersonate_target = ANDROID_IMPERSONATE_TARGET if self._android else CURL_CFFI_IMPERSONATE_TARGET
+        self._session = curl_requests.Session(impersonate=impersonate_target, proxies=proxy)
         self._last_request_at: float | None = None
 
-        if synthetic:
+        if synthetic and not self._android:
             # Tạo ttwid/tt_csrf_token/tt_chain_token qua header Set-Cookie của một lệnh GET thường - đã
             # xác nhận thực tế (2026-09-17) việc này không cần JS gì cả, giả TLS Chrome của curl_cffi là
             # đủ. self._session (một Session curl_cffi, không phải request một lần) giữ chúng cho mọi lời
@@ -439,16 +458,42 @@ class TikTokClient:
         if jar_ms:
             self._ms_token = jar_ms
 
-        params = {
-            **STATIC_PARAMS,
-            "referer": referer,
-            "root_referer": referer,
-            **extra_params,
-            "WebIdLastTime": self._web_id_last_time,
-            "device_id": self._device_id,
-            "odinId": self._odin_id,
-            "user_is_login": "true" if self._is_logged_in else "false",
-        }
+        if self._android:
+            # Chế độ Android: tham số tĩnh của app, UA app, không root_referer; extra_params (aweme_id/item_id/count/cursor/
+            # comment_id) do client endpoint truyền vào.
+            user_agent = ANDROID_UA
+            params = {
+                **ANDROID_STATIC_PARAMS,
+                **extra_params,
+                "WebIdLastTime": self._web_id_last_time,
+                "device_id": self._device_id,
+                "odinId": self._odin_id,
+                "user_is_login": "false",
+            }
+            headers = {
+                "accept": "application/json, text/plain, */*",
+                "accept-language": "en-US,en;q=0.9,vi;q=0.8",
+                "referer": referer,
+                "user-agent": user_agent,
+            }
+        else:
+            user_agent = CURL_CFFI_UA
+            params = {
+                **STATIC_PARAMS,
+                "referer": referer,
+                "root_referer": referer,
+                **extra_params,
+                "WebIdLastTime": self._web_id_last_time,
+                "device_id": self._device_id,
+                "odinId": self._odin_id,
+                "user_is_login": "true" if self._is_logged_in else "false",
+            }
+            headers = {
+                "accept": "*/*",
+                "accept-language": "en-US,en;q=0.9,vi;q=0.8",
+                "referer": referer,
+                "user-agent": user_agent,
+            }
         # Đã xác nhận thực tế 2026-09-17: tham số query verifyFp= rỗng (thứ khách synthetic luôn tạo
         # ra) biến một request đang chạy thành HTTP 200 + body rỗng. Khách trình duyệt thật bỏ hẳn key
         # khi không có dấu vân tay — chỉ gửi khi không rỗng.
@@ -459,20 +504,12 @@ class TikTokClient:
         # chữ ký hash đúng chuỗi được gửi đi, nên keyword có khoảng trắng phải mã hoá giống hệt.
         base = urlencode(sorted(params.items()), quote_via=quote)
         signed = (
-            base
-            + "&"
-            + urlencode([("X-Dynosaur", get_X_Dynosaur(base, CURL_CFFI_UA, "", url=referer))], quote_via=quote)
+            base + "&" + urlencode([("X-Dynosaur", get_X_Dynosaur(base, user_agent, "", url=referer))], quote_via=quote)
         )
         if self._ms_token:
             signed += "&" + urlencode([("msToken", self._ms_token)], quote_via=quote)
-        gnarly = get_X_Gnarly(signed, user_agent=CURL_CFFI_UA)
+        gnarly = get_X_Gnarly(signed, user_agent=user_agent)
         url = f"{endpoint}?{signed}&" + urlencode([("X-Bogus", STATIC_X_BOGUS), ("X-Gnarly", gnarly)], quote_via=quote)
-        headers = {
-            "accept": "*/*",
-            "accept-language": "en-US,en;q=0.9,vi;q=0.8",
-            "referer": referer,
-            "user-agent": CURL_CFFI_UA,
-        }
 
         logger.info(
             "sending_request",

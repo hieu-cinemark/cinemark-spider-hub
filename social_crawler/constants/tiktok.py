@@ -195,3 +195,44 @@ STATIC_PARAMS = {
     "tz_name": "Asia/Saigon",
     "webcast_language": "en",
 }
+
+# Chế độ "app Android" cho comment/list và comment/list/reply (thử nghiệm scripts/probes/tiktok_android_comments_probe.py,
+# 2026-12): request mang tham số + UA của app Android, ký bằng signer 5.3.2 như bình thường, msToken giả, KHÔNG cần warm_session
+# và chạy được cả khi không có cookie. Đường web (STATIC_PARAMS ở trên) không warm-up thì nhận 403 hoặc body rỗng.
+# UA của app (không phải UA Chrome) - cũng là chuỗi được hash vào X-Gnarly/X-Dynosaur ở chế độ này.
+ANDROID_UA = "com.zhiliaoapp.musically/2022900000 (Linux; U; Android 13; en; SM-G991B; Build/TP1A.220624.014)"
+
+# Giá trị impersonate= của curl_cffi đi cặp với ANDROID_UA (dấu vân tay TLS Chrome Android).
+ANDROID_IMPERSONATE_TARGET = "chrome131_android"
+
+# Tham số tĩnh của chế độ Android - thay cho STATIC_PARAMS. device_id/odinId/WebIdLastTime và tham số riêng từng endpoint
+# (aweme_id, item_id, count, cursor, comment_id) được thêm lúc gửi, xem TikTokClient._request_once.
+ANDROID_STATIC_PARAMS = {
+    "aid": "1233",
+    "app_language": "vi",
+    "app_name": "tiktok_web",
+    "browser_language": "vi-VN",
+    "browser_name": "Mozilla",
+    "browser_online": "true",
+    "browser_platform": "Linux armv81",
+    "channel": "tiktok_web",
+    "cookie_enabled": "true",
+    "data_collection_enabled": "true",
+    "device_platform": "android",
+    "device_type": "web_h265",
+    "focus_state": "true",
+    "from_page": "video",
+    "history_len": "3",
+    "is_fullscreen": "false",
+    "is_page_visible": "true",
+    "language": "vi",
+    "os": "android",
+    "priority_region": "VN",
+    "referer": "",
+    "region": "VN",
+    "screen_height": "844",
+    "screen_width": "390",
+    "tz_name": "Asia/Ho_Chi_Minh",
+    "version_code": "290000",
+    "webcast_language": "vi",
+}

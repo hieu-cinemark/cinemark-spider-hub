@@ -92,3 +92,59 @@ def test_channel_rotates_identity_before_tiktok_cuts_the_exit(monkeypatch):
     items = asyncio.run(collect())
     assert len(items) == 30
     assert _FakeChannelClient.created == 3  # trang 1-12, 13-24, 25-30
+
+
+class _StaleSecUidClient:
+    """secUid truyền sẵn thì trang 1 rỗng; secUid lấy lại từ trang profile thì có video."""
+
+    resolved = 0
+    used_sec_uids: list = []  # noqa: RUF012
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def warm_session(self):
+        pass
+
+    def resolve_sec_uid(self, username):
+        type(self).resolved += 1
+        return "MS4wLjABfresh"
+
+    def list_posts(self, sec_uid, username, *, cursor=0, count=35):
+        type(self).used_sec_uids.append(sec_uid)
+        if sec_uid != "MS4wLjABfresh":
+            return {"itemList": [], "hasMore": False}
+        return {"itemList": [{"id": "v1"}], "hasMore": False}
+
+
+def _channel_spider(monkeypatch, sec_uid):
+    _StaleSecUidClient.resolved = 0
+    _StaleSecUidClient.used_sec_uids = []
+    monkeypatch.setattr(channel, "TikTokChannelClient", _StaleSecUidClient)
+    monkeypatch.setattr(channel, "extract_response", lambda r: [{"video_id": i["id"]} for i in r["itemList"]])
+    monkeypatch.setattr(channel, "TikTokChannelVideoItem", lambda **kw: kw)
+    return channel.TikTokChannelVideosSpider(username="someone", max_pages=3, sec_uid=sec_uid)
+
+
+async def _collect_channel(spider):
+    return [item async for item in spider._crawl_with_fresh_identity()]
+
+
+def test_channel_prefilled_sec_uid_skips_profile_scrape_when_it_works(monkeypatch):
+    spider = _channel_spider(monkeypatch, "MS4wLjABfresh")
+
+    items = asyncio.run(_collect_channel(spider))
+
+    assert len(items) == 1
+    assert _StaleSecUidClient.resolved == 0
+
+
+def test_channel_stale_prefilled_sec_uid_is_resolved_again_once(monkeypatch):
+    spider = _channel_spider(monkeypatch, "MS4wLjABstale")
+
+    items = asyncio.run(_collect_channel(spider))
+
+    assert len(items) == 1
+    assert _StaleSecUidClient.resolved == 1
+    assert _StaleSecUidClient.used_sec_uids == ["MS4wLjABstale", "MS4wLjABfresh"]
+    assert spider._sec_uid == "MS4wLjABfresh"

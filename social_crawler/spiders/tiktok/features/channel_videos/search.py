@@ -59,7 +59,7 @@ POSTS_CALLS_PER_IDENTITY = 12
 class TikTokChannelVideosSpider(scrapy.Spider):
     """Spider `tiktok_channel_videos`: cào video đã đăng của một kênh qua `/api/post/item_list/` bằng danh tính khách
     synthetic, gửi lên Kafka `raw_posts`. Tham số `-a`: `username` (không cần `@`), `keyword_id`, `max_pages` (mặc
-    định 20)."""
+    định 20), `sec_uid` (tuỳ chọn)."""
 
     name = "tiktok_channel_videos"
 
@@ -71,6 +71,7 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         username: str = "",
         keyword_id: str | None = None,
         max_pages: int = 20,
+        sec_uid: str | None = None,
         *args,
         **kwargs,
     ):
@@ -81,6 +82,9 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         # là None với lượt crawl kênh (không có từ khoá nào điều khiển).
         self.keyword_id = keyword_id
         self.max_pages = int(max_pages)
+        # secUid đã biết từ trước (job truyền qua `-a sec_uid=`) thì bỏ qua bước cào HTML trang profile. Không truyền thì
+        # lấy lần đầu từ trang profile và giữ lại cho các lần thử sau trong cùng lượt chạy.
+        self._sec_uid = (sec_uid or "").strip() or None
         # Set thường trong lượt chạy, không phải SEEN_POSTS_KEY - xem docstring module để biết vì sao
         # đây không được là cache khử trùng Redis dùng chung.
         self._seen_video_ids: set[str] = set()
@@ -134,11 +138,16 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         client = await asyncio.to_thread(TikTokChannelClient, synthetic=True)
         await asyncio.to_thread(client.warm_session)
 
-        sec_uid = await asyncio.to_thread(client.resolve_sec_uid, self.username)
+        sec_uid = self._sec_uid
+        # secUid có sẵn (truyền vào hoặc nhớ từ lần trước) chưa được kiểm chứng ở danh tính này: trang 1 rỗng thì lấy lại một lần.
+        sec_uid_is_prefilled = bool(sec_uid)
+        if not sec_uid:
+            sec_uid = await asyncio.to_thread(client.resolve_sec_uid, self.username)
         if not sec_uid:
             # Trang profile không mang secUid: kênh không tồn tại, hoặc IP/danh tính này nhận trang
             # chặn - thử lại với danh tính mới là cách xử lý chung cho cả hai.
             raise TikTokBlockedError(f"no secUid on @{self.username}'s profile page")
+        self._sec_uid = sec_uid
 
         cursor = 0
         for page in range(1, self.max_pages + 1):
@@ -146,6 +155,20 @@ class TikTokChannelVideosSpider(scrapy.Spider):
                 client.list_posts, sec_uid, self.username, cursor=cursor, count=PAGE_SIZE
             )
             videos = extract_response(response)
+
+            if page == 1 and not videos and sec_uid_is_prefilled:
+                # secUid truyền sẵn có thể sai/cũ: bỏ nó, đọc lại từ trang profile rồi thử trang 1 đúng một lần nữa.
+                logger.info("tiktok_channel_sec_uid_stale", username=self.username)
+                self._sec_uid = None
+                sec_uid_is_prefilled = False
+                sec_uid = await asyncio.to_thread(client.resolve_sec_uid, self.username)
+                if not sec_uid:
+                    raise TikTokBlockedError(f"no secUid on @{self.username}'s profile page")
+                self._sec_uid = sec_uid
+                response = await asyncio.to_thread(
+                    client.list_posts, sec_uid, self.username, cursor=cursor, count=PAGE_SIZE
+                )
+                videos = extract_response(response)
 
             new_posts = 0
             for video in videos:

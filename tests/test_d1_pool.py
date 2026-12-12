@@ -14,13 +14,13 @@ CREATE TABLE platform_accounts (
   token TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', email_password TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   last_checked_at TEXT, last_check_status TEXT, last_check_note TEXT, status TEXT NOT NULL DEFAULT 'active',
-  cooldown_until TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, last_used_at TEXT, nurture_only INTEGER NOT NULL DEFAULT 0);
+  cooldown_until TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, last_used_at TEXT, nurture_only INTEGER NOT NULL DEFAULT 0, pool_id TEXT);
 CREATE TABLE platform_proxies (
   id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL DEFAULT 'all', proxy_url TEXT NOT NULL,
   username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '', login_use_proxy INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
   cooldown_until TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, last_used_at TEXT,
-  ip_type TEXT NOT NULL DEFAULT 'unknown', provider_key TEXT, provider_ref TEXT);
+  ip_type TEXT NOT NULL DEFAULT 'unknown', provider_key TEXT, provider_ref TEXT, pool_id TEXT);
 CREATE TABLE proxy_providers (key TEXT PRIMARY KEY, api_url TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL, last_used_at TEXT, last_status TEXT);
 CREATE TABLE account_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, platform TEXT NOT NULL,
@@ -64,6 +64,7 @@ def add_account(db, account_id, platform="facebook", **extra):
         "email": f"{account_id}@x.com",
         "created_at": _iso(),
         "updated_at": _iso(),
+        "pool_id": "pool_a",  # mặc định thuộc một pool: tài khoản không có pool không được chọn (truyền pool_id=None để thử)
         **extra,
     }
     db.execute(
@@ -74,7 +75,14 @@ def add_account(db, account_id, platform="facebook", **extra):
 
 
 def add_proxy(db, url, platform="facebook", **extra):
-    values = {"platform": platform, "proxy_url": url, "created_at": _iso(), "updated_at": _iso(), **extra}
+    values = {
+        "platform": platform,
+        "proxy_url": url,
+        "created_at": _iso(),
+        "updated_at": _iso(),
+        "pool_id": "pool_a",
+        **extra,
+    }
     db.execute(
         f"INSERT INTO platform_proxies ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
         list(values.values()),
@@ -131,7 +139,8 @@ def test_is_account_usable_rules(db):
     assert accounts.is_account_usable("facebook", "OK@x.com") is True
     assert accounts.is_account_usable("facebook", "off") is False
     assert accounts.is_account_usable("threads", "t") is False
-    assert accounts.is_account_usable("facebook", "default") is True
+    assert accounts.is_account_usable("facebook", "default") is False  # slot "default" chỉ dùng khi đăng nhập tay
+    assert accounts.is_account_usable("facebook", "default", allow_default=True) is True
     assert accounts.is_account_usable("facebook", "da-xoa") is False
 
 
@@ -257,7 +266,7 @@ def test_proxies_without_meta_accounts_skip_shared_endpoints(db):
 def test_lease_candidates_and_public_proxy(db, monkeypatch):
     add_proxy(db, "7.7.7.7:1", login_use_proxy=1)
     add_proxy(db, "6.6.6.6:1", platform="public", username="u", password="p")
-    assert d1_pool.lease_candidates("facebook")[0]["login_use_proxy"] is True
+    assert d1_pool.lease_candidates("facebook", "pool_a")[0]["login_use_proxy"] is True
     d1_pool.mark_proxy_used(1)
     assert row(db, "platform_proxies", id=1)["last_used_at"] is not None
     found, meta = d1_pool.public_proxy_row(2)
@@ -291,10 +300,60 @@ def test_d1_errors_are_swallowed(db, monkeypatch):
 
     monkeypatch.setattr(d1, "query", boom)
     assert accounts.get_accounts("facebook") == [] and accounts.claim_account("facebook") is None
-    assert accounts.has_enabled_accounts("facebook") is False and accounts.is_account_usable("facebook", "x") is True
+    assert accounts.has_enabled_accounts("facebook") is False and accounts.is_account_usable("facebook", "x") is False
     assert accounts.session_setup_blocked("facebook", "x") is True
     assert accounts.disable_account("facebook", "acc", "r") is False
     accounts.record_account_outcome("facebook", "acc", success=False)
     proxies.record_proxy_outcome("facebook", "1.1.1.1:80", success=True)
     assert proxies.list_proxies("facebook") == [] and proxies.claim_proxy("facebook") is None
     account_events.record("facebook", "acc", "event")
+
+
+# Pool tài khoản + proxy: tài khoản không có pool không chạy, proxy chỉ lấy trong đúng pool.
+
+
+def test_accounts_without_pool_are_never_selected(db):
+    add_account(db, "pooled")
+    add_account(db, "orphan", pool_id=None)
+    assert [a["id"] for a in accounts.get_accounts("facebook")] == ["pooled"]
+    assert [a["id"] for a in accounts.list_enabled_accounts("facebook")] == ["pooled"]
+    assert accounts.claim_account("facebook")["id"] == "pooled"
+    assert accounts.claim_account("facebook", exclude={"pooled"}) is None  # orphan không bao giờ được giao
+    assert accounts.count_enabled_accounts_without_pool("facebook") == 1
+
+
+def test_only_orphan_accounts_means_nothing_to_claim(db):
+    add_account(db, "orphan", pool_id=None)
+    assert accounts.claim_account("facebook") is None
+    assert accounts.has_enabled_accounts("facebook") is False
+
+
+def test_account_without_pool_is_not_usable_for_specific_flows(db):
+    add_account(db, "pooled")
+    add_account(db, "orphan", pool_id=None)
+    assert accounts.is_account_usable("facebook", "pooled") is True
+    assert accounts.is_account_usable("facebook", "orphan") is False
+
+
+def test_get_account_pool_id(db):
+    add_account(db, "pooled", pool_id="pool_x")
+    add_account(db, "orphan", pool_id=None)
+    assert accounts.get_account_pool_id("facebook", "POOLED") == "pool_x"
+    assert accounts.get_account_pool_id("facebook", "orphan") is None
+    assert accounts.get_account_pool_id("facebook", "missing") is None
+
+
+def test_lease_candidates_only_return_the_given_pool(db):
+    add_proxy(db, "1.1.1.1:1", pool_id="pool_a")
+    add_proxy(db, "2.2.2.2:2", pool_id="pool_b")
+    add_proxy(db, "3.3.3.3:3", pool_id=None)
+    add_proxy(db, "4.4.4.4:4", platform="tiktok", pool_id="pool_a")  # đúng pool nhưng sai nền tảng
+    assert [p["proxy_url"] for p in d1_pool.lease_candidates("facebook", "pool_a")] == ["1.1.1.1:1"]
+    assert [p["proxy_url"] for p in d1_pool.lease_candidates("facebook", "pool_b")] == ["2.2.2.2:2"]
+
+
+def test_guest_proxy_paths_ignore_pools(db):
+    add_proxy(db, "1.1.1.1:1", pool_id=None)
+    add_proxy(db, "9.9.9.9:9", platform="tiktok", pool_id=None)
+    assert proxies.claim_proxy("facebook")["url"] == "1.1.1.1:1"
+    assert [p["url"] for p in proxies.list_proxies_without_meta_accounts()] == ["9.9.9.9:9"]

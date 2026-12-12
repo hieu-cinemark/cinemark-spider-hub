@@ -19,7 +19,7 @@ def account_db(monkeypatch):
             id INTEGER PRIMARY KEY, platform TEXT, account_id TEXT, email TEXT,
             password TEXT, totp_secret TEXT, cookie TEXT, token TEXT, email_password TEXT,
             enabled BOOLEAN, status TEXT, cooldown_until TEXT, last_used_at TEXT,
-            nurture_only BOOLEAN, session_client TEXT, last_check_status TEXT
+            nurture_only BOOLEAN, session_client TEXT, last_check_status TEXT, pool_id TEXT DEFAULT 'pool_a'
         );
         INSERT INTO platform_accounts (id,platform,account_id,enabled,status,nurture_only,session_client)
         VALUES (1,'facebook','123',true,'active',true,'manual'),

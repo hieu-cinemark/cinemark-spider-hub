@@ -62,6 +62,9 @@ async def run_channel_videos_spider(request: dict[str, Any], *, bypass_drain: bo
         args += ["-a", f"keyword_id={request['keyword_id']}"]
     if request.get("max_pages"):
         args += ["-a", f"max_pages={request['max_pages']}"]
+    if request.get("sec_uid"):
+        # secUid đã biết thì spider khỏi cào HTML trang profile.
+        args += ["-a", f"sec_uid={request['sec_uid']}"]
 
     logger.info("channel_videos_started", username=username, run_id=run_id)
     try:

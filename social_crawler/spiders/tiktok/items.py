@@ -17,6 +17,7 @@ class _VideoFields:
     location_created: str | None = None
     create_time: int | None = None
     author_id: str | None = None
+    author_sec_uid: str | None = None
     author_username: str | None = None
     author_name: str | None = None
     author_avatar_url: str | None = None
@@ -24,6 +25,7 @@ class _VideoFields:
     cover_url: str | None = None
     play_url: str | None = None
     music_title: str | None = None
+    music_author: str | None = None
     hashtags: list[str] | None = None
     play_count: int | None = None
     like_count: int | None = None

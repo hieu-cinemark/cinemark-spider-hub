@@ -10,6 +10,7 @@ from social_crawler.spiders.youtube.comment.comment import extract_comment_count
 from social_crawler.spiders.youtube.search import search
 from social_crawler.spiders.youtube.utils import parse_comment_count, parse_relative_time, parse_view_count
 
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -264,7 +265,7 @@ def test_proxy_lease_rotates_and_holds(monkeypatch):
             "provider_ref": None,
         },
     ]
-    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform: rows)
+    monkeypatch.setattr(proxy_lease, "_candidates", lambda platform, pool_id: rows)
     monkeypatch.setattr(proxy_lease, "_mark_used", lambda proxy_id: None)
 
     class Cache:
@@ -288,14 +289,14 @@ def test_proxy_lease_rotates_and_holds(monkeypatch):
                 del self.d[k]
 
     cache = Cache()
-    first = proxy_lease.claim("facebook", "Acc1", cache)
+    first = proxy_lease.claim("facebook", "Acc1", cache, pool_id="pool_a")
     assert first["id"] == 1
-    assert proxy_lease.claim("facebook", "acc1", cache)["id"] == 1  # cùng tài khoản nhận lại đúng proxy đang giữ
-    second = proxy_lease.claim("facebook", "acc2", cache)
+    assert proxy_lease.claim("facebook", "acc1", cache, pool_id="pool_a")["id"] == 1  # cùng tài khoản nhận lại đúng proxy đang giữ
+    second = proxy_lease.claim("facebook", "acc2", cache, pool_id="pool_a")
     assert second["id"] == 2  # proxy thứ hai của cùng nền tảng
-    assert proxy_lease.claim("facebook", "acc3", cache) is None  # mọi proxy đang bận -> job chờ
+    assert proxy_lease.claim("facebook", "acc3", cache, pool_id="pool_a") is None  # mọi proxy đang bận -> job chờ
     proxy_lease.release(first, "acc1", cache)
-    assert proxy_lease.claim("facebook", "acc3", cache)["id"] == 1  # acc1 xong -> acc3 được đôn lên ngay
+    assert proxy_lease.claim("facebook", "acc3", cache, pool_id="pool_a")["id"] == 1  # acc1 xong -> acc3 được đôn lên ngay
 
 # Số bình luận (InnerTube /next)
 

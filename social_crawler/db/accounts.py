@@ -46,12 +46,13 @@ def get_accounts(platform: str) -> list[Account]:
     return d1_pool.get_accounts(platform)
 
 
-def is_account_usable(platform: str, account_key: str) -> bool:
+def is_account_usable(platform: str, account_key: str, *, allow_default: bool = False) -> bool:
     """False khi dòng của tài khoản này đang bị tắt hoặc gắn 'checkpoint' - để con trỏ "tài khoản đang active" trong
     Redis không tiếp tục được dùng sau khi tài khoản đã bị tắt (2026-10-07: Threads dùng lại malanalaxx sau checkpoint
-    14 lần liên tiếp vì token cache của nó vẫn còn). True với slot đăng nhập tay mặc định ("default", không có dòng) hoặc
-    khi DB lỗi; tài khoản không còn dòng nào (đã xoá) là False - không chặn crawl vì một lần đọc DB trục trặc."""
-    return d1_pool.is_account_usable(platform, (account_key or "").strip().lower())
+    14 lần liên tiếp vì token cache của nó vẫn còn). Slot "default" (không có dòng) chỉ
+    dùng được khi allow_default=True (luồng đăng nhập tay); tài khoản không còn dòng nào (đã xoá) là False. DB lỗi cũng là False
+    (đóng cửa, có log) - không để một lần đọc lỗi làm lọt tài khoản chưa kiểm tra pool."""
+    return d1_pool.is_account_usable(platform, (account_key or "").strip().lower(), allow_default=allow_default)
 
 
 def list_enabled_accounts(platform: str, *, include_cooldown: bool = False) -> list[Account]:
@@ -85,6 +86,16 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str] = frozenset(
     get_accounts() vẫn là một lần đọc thường (xoay vòng Threads/TikTok vẫn liệt kê pool); chỉ
     đường lấy tài khoản kiểu Facebook mới cần nhận dòng."""
     return d1_pool.claim_account(platform, exclude)
+
+
+def count_enabled_accounts_without_pool(platform: str) -> int:
+    """Số tài khoản đang bật nhưng chưa có pool - những tài khoản này không bao giờ được chọn để chạy."""
+    return d1_pool.count_enabled_accounts_without_pool(platform)
+
+
+def get_account_pool_id(platform: str, key: str) -> str | None:
+    """pool_id của tài khoản theo khoá (email / account_id); None nếu không có pool hoặc không có dòng. Lỗi D1 lan ra."""
+    return d1_pool.get_account_pool_id(platform, (key or "").strip().lower())
 
 
 def get_account_by_row_id(platform: str, row_id: int) -> Account | None:

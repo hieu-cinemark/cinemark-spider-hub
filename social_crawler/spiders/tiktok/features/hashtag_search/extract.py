@@ -13,13 +13,22 @@ from typing import Any
 
 def _hashtag_names(item: dict[str, Any]) -> list[str]:
     """Mọi #hashtag nhắc trong caption của video, lấy từ contents[].textExtra thay vì parse từ
-    desc - textExtra vốn đã có cách tách riêng của TikTok, không cần đoán."""
+    desc - textExtra vốn đã có cách tách riêng của TikTok, không cần đoán. Nếu contents[].textExtra
+    không có tag nào thì dùng textExtra cấp cao nhất của item (một số response chỉ có chỗ này)."""
     names: list[str] = []
     for content in item.get("contents") or []:
         for extra in content.get("textExtra") or []:
             name = extra.get("hashtagName")
             if name:
                 names.append(name)
+
+    if names:
+        return names
+
+    for extra in item.get("textExtra") or []:
+        name = extra.get("hashtagName")
+        if name:
+            names.append(name)
     return names
 
 
@@ -61,6 +70,8 @@ def extract_video(item: dict[str, Any]) -> dict[str, Any]:
         "location_created": item.get("locationCreated"),
         "create_time": item.get("createTime"),
         "author_id": author.get("id"),
+        # secUid của tác giả: dùng được cho list_posts của kênh mà không phải cào lại HTML trang profile.
+        "author_sec_uid": author.get("secUid"),
         "author_username": username,
         "author_name": author.get("nickname"),
         "author_avatar_url": author.get("avatarThumb"),
@@ -70,6 +81,7 @@ def extract_video(item: dict[str, Any]) -> dict[str, Any]:
         ),
         "play_url": _http_url(video.get("playAddr")),
         "music_title": music.get("title"),
+        "music_author": music.get("authorName"),
         "hashtags": _hashtag_names(item),
         "play_count": stats.get("playCount"),
         "like_count": stats.get("diggCount"),

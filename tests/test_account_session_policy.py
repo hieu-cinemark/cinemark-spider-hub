@@ -184,12 +184,29 @@ def test_account_without_session_never_opens_a_browser(monkeypatch, module):
     bootstrap = importlib.import_module(f"social_crawler.spiders.{module}.auth.{name}")
     account = {"id": "1", "email": "a@x.com", "password": "secret", "cookie": ""}
     monkeypatch.setattr(bootstrap, "get_account_by_key", lambda *a: account)
+    monkeypatch.setattr(bootstrap.pool, "get_account_pool_id", lambda platform, key: "pool_a")  # tài khoản đã có pool
     monkeypatch.setattr(bootstrap, "launch_chromium", Mock(side_effect=AssertionError("must not open a browser")))
     monkeypatch.setattr(bootstrap.pool, "acquire_proxy_for_account", Mock(side_effect=AssertionError("no proxy")))
     monkeypatch.setattr(bootstrap, "account_lease", SimpleNamespace(acquire=Mock(), release=Mock()), raising=False)
     cache = SimpleNamespace(get=lambda key: None, set=Mock(), delete=Mock())
     with pytest.raises(RuntimeError, match="import cookies"):
         bootstrap._get_authenticated_context(object(), cache, None, False, prefer_account="a@x.com")
+
+
+@pytest.mark.parametrize("module", ["facebook", "threads"])
+def test_named_account_without_pool_never_opens_a_browser(monkeypatch, module):
+    import importlib
+
+    name = "bootstrap_context" if module == "facebook" else "bootstrap"
+    bootstrap = importlib.import_module(f"social_crawler.spiders.{module}.auth.{name}")
+    account = {"id": "1", "email": "a@x.com", "password": "secret", "cookie": ""}
+    monkeypatch.setattr(bootstrap, "get_account_by_key", lambda *a: account)
+    monkeypatch.setattr(bootstrap.pool, "get_account_pool_id", lambda platform, key: None)
+    monkeypatch.setattr(bootstrap, "launch_chromium", Mock(side_effect=AssertionError("must not open a browser")))
+    cache = SimpleNamespace(get=lambda key: None, set=Mock(), delete=Mock())
+    with pytest.raises(bootstrap.pool.AccountHasNoPoolError):
+        bootstrap._get_authenticated_context(object(), cache, None, False, prefer_account="a@x.com")
+
 
 def test_old_cookie_check_message_is_skipped_not_run_as_a_search(monkeypatch):
     import asyncio

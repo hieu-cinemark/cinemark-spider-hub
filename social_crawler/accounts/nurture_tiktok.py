@@ -86,6 +86,9 @@ def nurture_one_tiktok(
     except NurtureProxyUnavailable as exc:
         logger.warning("nurture_skipped_no_proxy", platform="tiktok", account=account_key, error=exc)
         return "skipped"
+    except pool.AccountHasNoPoolError as exc:
+        logger.warning("account_nurture_skipped_no_pool", platform="tiktok", account=account_key, error=exc)
+        return "skipped"
 
     browser = launch_chromium(pw, headless=headless, proxy=playwright_proxy)
     try:

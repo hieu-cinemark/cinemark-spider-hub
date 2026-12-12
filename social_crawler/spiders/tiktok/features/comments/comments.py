@@ -52,7 +52,7 @@ from social_crawler.clients.kafka import RAW_COMMENTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache, enable_dedupe_cache
 from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE, SEEN_COMMENTS_KEY
 from social_crawler.core.logger import get_logger
-from social_crawler.db.proxy_settings import get_setting
+from social_crawler.db.proxy_settings import SettingsUnavailable, get_setting
 from social_crawler.runtime import pool
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.tiktok.client import TikTokBlockedError, TikTokNetworkError, TikTokRateLimitedError
@@ -85,6 +85,15 @@ MAX_REPLY_PAGES_PER_COMMENT = 10
 # luôn comment cấp một đã có. Giờ reply bị chặn chỉ thử lại một lần với danh tính mới cho comment đó, vẫn chặn thì bỏ reply
 # của comment đó; REPLY_BLOCK_LIMIT lần như vậy trong một video thì thôi đọc reply của video.
 REPLY_BLOCK_LIMIT = 3
+# Đọc theo đoạn (segmented): sau lượt đọc đầu, mỗi đoạn dùng danh tính + proxy mới và bắt đầu ở cursor xa hơn
+# SEGMENT_SKIP_PAGES trang so với chỗ đoạn trước dừng, để lấy phần TikTok không trả ở lượt đầu (cùng ý tưởng với data-miner:
+# độ phủ từ ~41% lên ~70%). Số đoạn tối đa là tiktok_comment_max_segments trong proxy_settings (0 = tắt).
+SEGMENT_SKIP_PAGES = 4
+# Dừng khi có chừng này đoạn liên tiếp không thêm được comment cấp một nào mới.
+MAX_EMPTY_SEGMENTS_IN_A_ROW = 1
+# Chỉ đọc thêm đoạn khi đã lấy được ít hơn chừng này phần trăm `total` TikTok báo (total gồm cả comment cấp một lẫn reply -
+# đo 2026-12 trên một video thật: total=15 = 14 cấp một + 1 reply, xem _collected_count). Gần đủ rồi thì không tốn thêm proxy.
+SEGMENT_MIN_GAP_PERCENT = 90
 
 
 class TikTokCommentsSpider(scrapy.Spider):
@@ -119,6 +128,21 @@ class TikTokCommentsSpider(scrapy.Spider):
         self._pages_fetched = 0
         self._reply_blocks = 0
         self._replies_skipped = 0
+        # Trạng thái đọc theo đoạn - đặt lại ở đầu mỗi lần thử (_reset_run_state).
+        self._run_comment_ids: set[str] = set()
+        self._run_reply_ids: set[str] = set()
+        self._reported_total = 0
+        self._segments_run = 0
+        self._walk_end_cursor = 0
+        self._walk_new_comments = 0
+        self._walk_pages = 0
+        self._walk_hit_page_limit = False
+        # Chế độ Android (proxy_settings.tiktok_comments_android_mode): _android_active là quyết định của lần thử hiện tại;
+        # _android_failed một khi bật thì cả job (mọi lần thử, mọi đoạn, mọi lần mở lại client cho reply) dùng đường web.
+        self._android_active = False
+        self._android_failed = False
+        # Các cảnh báo "thiếu cấu hình" chỉ log một lần cho cả job (không lặp lại ở mỗi lần thử).
+        self._warned_events: set[str] = set()
 
     async def start(self):
         """Điểm vào async của Scrapy: thử tới `tiktok_comments_max_attempts` lần với danh tính mới khi bình luận cấp
@@ -195,6 +219,16 @@ class TikTokCommentsSpider(scrapy.Spider):
             await self._kafka.stop()
 
         logger.info(
+            "tiktok_comments_coverage",
+            video_id=self.video_id,
+            collected=self._collected_count(),
+            top_level=len(self._run_comment_ids),
+            replies=len(self._run_reply_ids),
+            reported_total=self._reported_total,
+            coverage_percent=self._coverage_percent(),
+            segments=self._segments_run,
+        )
+        logger.info(
             "crawl_finished",
             telegram=True,
             video_id=self.video_id,
@@ -203,21 +237,228 @@ class TikTokCommentsSpider(scrapy.Spider):
             replies_skipped=self._replies_skipped,
         )
 
+    def _reset_run_state(self) -> None:
+        """Xoá trạng thái đếm của một lần thử (mỗi lần thử bắt đầu lại từ danh tính mới)."""
+        self._pages_fetched = 0
+        self._run_comment_ids = set()
+        self._run_reply_ids = set()
+        self._reported_total = 0
+        self._segments_run = 0
+        self._walk_end_cursor = 0
+        self._walk_new_comments = 0
+        self._walk_pages = 0
+        self._walk_hit_page_limit = False
+
+    def _collected_count(self) -> int:
+        """Số comment đã lấy theo cách TikTok đếm `total`: comment cấp một + reply (đo 2026-12: total=15 với 14 cấp một và
+        tổng reply_comment_total = 1)."""
+        return len(self._run_comment_ids) + len(self._run_reply_ids)
+
+    def _coverage_percent(self) -> float | None:
+        """Tỉ lệ comment đã lấy / tổng TikTok báo; None khi TikTok không báo tổng."""
+        if self._reported_total <= 0:
+            return None
+        return round(self._collected_count() * 100 / self._reported_total, 1)
+
+    def _has_clear_gap(self) -> bool:
+        """Có khoảng thiếu rõ ràng: TikTok báo tổng và ta mới lấy dưới SEGMENT_MIN_GAP_PERCENT% của nó."""
+        if self._reported_total <= 0:
+            return False
+        return self._collected_count() * 100 < self._reported_total * SEGMENT_MIN_GAP_PERCENT
+
+    @staticmethod
+    def _is_android_soft_block(data: dict) -> bool:
+        """Trang đầu không có comment: có dấu hiệu bị chặn mềm (response thiếu status_code/comments, hoặc total > 0)."""
+        if "status_code" not in data or "comments" not in data:
+            return True
+        try:
+            total = int(data.get("total") or 0)
+        except TypeError, ValueError:
+            total = 0
+        return total > 0
+
+    def _note_reported_total(self, data: dict) -> None:
+        """Nhớ số `total` lớn nhất TikTok báo trong response comment/list của video này."""
+        try:
+            total = int(data.get("total"))
+        except TypeError, ValueError:
+            return
+        self._reported_total = max(self._reported_total, total)
+
+    @staticmethod
+    def _parse_cursor(value: object) -> int | None:
+        """Cursor TikTok trả về dạng số nguyên; không đọc được thì None."""
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except TypeError, ValueError:
+            return None
+
+    def _first_time(self, event: str) -> bool:
+        """True đúng một lần cho mỗi `event` trong một job - để cảnh báo thiếu cấu hình không lặp ở mỗi lần thử."""
+        if event in self._warned_events:
+            return False
+        self._warned_events.add(event)
+        return True
+
+    def _read_max_segments(self) -> int:
+        """Số đoạn đọc thêm tối đa. Khoá chưa có (cinemark-api bản cũ) thì coi như 0 - tắt, hành vi như trước."""
+        try:
+            return max(0, int(get_setting("tiktok_comment_max_segments")))
+        except (SettingsUnavailable, TypeError, ValueError) as exc:
+            if self._first_time("tiktok_comment_segments_setting_missing"):
+                logger.warning("tiktok_comment_segments_setting_missing", video_id=self.video_id, error=exc)
+            return 0
+
+    def _read_android_mode(self) -> bool:
+        """Chế độ Android bật/tắt trong proxy_settings. Khoá chưa có hoặc giá trị lạ thì coi như tắt (hành vi cũ)."""
+        if self._android_failed:
+            return False
+        try:
+            return bool(get_setting("tiktok_comments_android_mode"))
+        except (SettingsUnavailable, TypeError, ValueError) as exc:
+            if self._first_time("tiktok_comments_android_setting_missing"):
+                logger.warning("tiktok_comments_android_setting_missing", video_id=self.video_id, error=exc)
+            return False
+
+    async def _open_client(self) -> TikTokCommentClient:
+        """Danh tính khách synthetic mới (kèm lease proxy mới). Chế độ Android: không cần warm_session; đường web: warm_session
+        để có msToken."""
+        client = await asyncio.to_thread(
+            TikTokCommentClient,
+            redis_cache=self._cache,
+            synthetic=True,
+            android=self._android_active,
+        )
+        if not self._android_active:
+            await asyncio.to_thread(client.warm_session)
+        return client
+
     async def _crawl_with_fresh_identity(self) -> AsyncIterator[TikTokCommentItem]:
-        """Một lần thử: tạo khách synthetic, phân trang comment/list tới max_pages hoặc
-        has_more=false. Raise TikTokBlockedError khi body rỗng để start() tạo lại danh tính."""
-        client = await asyncio.to_thread(TikTokCommentClient, redis_cache=self._cache, synthetic=True)
+        """Một lần thử: tạo khách synthetic, phân trang comment/list tới max_pages hoặc has_more=false, rồi (nếu bật) đọc
+        thêm các đoạn với danh tính mới. Raise TikTokBlockedError khi body rỗng ở lượt đầu để start() tạo lại danh tính;
+        đoạn thêm bị lỗi thì chỉ dừng đọc đoạn, giữ nguyên comment đã lấy."""
+        self._reset_run_state()
+        max_segments = self._read_max_segments()
+        self._android_active = self._read_android_mode()
+
+        client = await self._open_client()
         logger.info(
             "tiktok_comments_attempt",
             device_id=client._device_id,
             video_id=self.video_id,
             synthetic=True,
+            android=self._android_active,
         )
-        await asyncio.to_thread(client.warm_session)
 
-        cursor = 0
-        self._pages_fetched = 0
-        for page_idx in range(1, self.max_pages + 1):
+        try:
+            async for item in self._walk_top_level(client, start_cursor=0, segment_index=0, page_limit=self.max_pages):
+                yield item
+        except TikTokBlockedError as exc:
+            # Android bị chặn ngay trang đầu (403, body rỗng, status_code khác 0, trang đầu rỗng bất thường) khi chưa lấy được
+            # comment nào: chuyển cả job sang đường web (có warm_session) rồi đọc lại từ đầu.
+            if not self._android_active:
+                raise
+            if self._run_comment_ids:
+                # Đã có comment rồi mới bị chặn: raise để start() thử lại, nhưng lần thử sau phải đi đường web.
+                self._android_failed = True
+                raise
+            logger.warning("tiktok_comments_android_fallback", video_id=self.video_id, error=exc)
+            self._android_failed = True
+            self._android_active = False
+            client = await self._open_client()
+            async for item in self._walk_top_level(client, start_cursor=0, segment_index=0, page_limit=self.max_pages):
+                yield item
+
+        if max_segments <= 0:
+            return
+
+        # Lượt đầu dừng vì chạm max_pages (còn has_more) thì video còn dài, đoạn thêm chỉ nhảy cóc qua phần chưa đọc - bỏ.
+        if self._walk_hit_page_limit:
+            logger.info("tiktok_comment_segments_skipped", video_id=self.video_id, reason="page_limit")
+            return
+
+        # Tổng số trang của mọi đoạn cộng lại không vượt max_pages (ngoài lượt đầu).
+        pages_left = self.max_pages
+        next_start = self._walk_end_cursor + self.count * SEGMENT_SKIP_PAGES
+        empty_in_a_row = 0
+        for segment_index in range(1, max_segments + 1):
+            if not self._has_clear_gap():
+                logger.info(
+                    "tiktok_comment_segments_skipped",
+                    video_id=self.video_id,
+                    reason="no_gap",
+                    collected=self._collected_count(),
+                    reported_total=self._reported_total,
+                )
+                break
+            if pages_left <= 0 or empty_in_a_row >= MAX_EMPTY_SEGMENTS_IN_A_ROW:
+                break
+
+            # Đặt trước khi mở client để lease hỏng vẫn được tính là một đoạn đã thử.
+            self._segments_run = segment_index
+            try:
+                segment_client = await self._open_client()
+                async for item in self._walk_top_level(
+                    segment_client,
+                    start_cursor=next_start,
+                    segment_index=segment_index,
+                    page_limit=pages_left,
+                ):
+                    yield item
+            except (
+                TikTokBlockedError,
+                TikTokRateLimitedError,
+                TikTokNetworkError,
+                pool.ProxyPoolExhaustedError,
+            ) as exc:
+                # Comment của các lượt trước đã lên Kafka rồi - dừng đọc đoạn và kết thúc bình thường (kể cả khi lane không còn
+                # cổng proxy trống: không thoát PROXY_EXHAUSTED_EXIT_CODE vì sẽ làm lại cả video).
+                logger.warning(
+                    "tiktok_comment_segment_failed",
+                    video_id=self.video_id,
+                    segment=segment_index,
+                    collected=self._collected_count(),
+                    error=exc,
+                )
+                break
+
+            pages_left -= self._walk_pages
+            logger.info(
+                "tiktok_comment_segment_done",
+                video_id=self.video_id,
+                segment=segment_index,
+                start_cursor=next_start,
+                new_comments=self._walk_new_comments,
+                collected=self._collected_count(),
+                reported_total=self._reported_total,
+            )
+            if self._walk_new_comments == 0:
+                empty_in_a_row += 1
+            else:
+                empty_in_a_row = 0
+            # Đoạn kế tiếp bắt đầu xa hơn chỗ đoạn này dừng (đoạn rỗng thì end = start nên vẫn tiến lên).
+            next_start = self._walk_end_cursor + self.count * SEGMENT_SKIP_PAGES
+
+    async def _walk_top_level(
+        self,
+        client: TikTokCommentClient,
+        *,
+        start_cursor: int,
+        segment_index: int,
+        page_limit: int,
+    ) -> AsyncIterator[TikTokCommentItem]:
+        """Phân trang comment cấp một từ `start_cursor` tới `page_limit` trang hoặc has_more=false. Comment đã thấy trong lượt chạy
+        này (đoạn trước) bị bỏ qua, kể cả reply của nó. Kết quả phụ: self._walk_end_cursor (cursor xa nhất đã đi tới) và
+        self._walk_new_comments (số comment cấp một mới của lượt này)."""
+        cursor = start_cursor
+        self._walk_end_cursor = start_cursor
+        self._walk_new_comments = 0
+        self._walk_pages = 0
+        self._walk_hit_page_limit = False
+
+        for page_idx in range(1, page_limit + 1):
             data = await asyncio.to_thread(
                 client.list_comments,
                 self.video_id,
@@ -225,12 +466,15 @@ class TikTokCommentsSpider(scrapy.Spider):
                 count=self.count,
                 video_url=self.video_url,
             )
-            self._pages_fetched = page_idx
+            self._pages_fetched += 1
+            self._walk_pages += 1
+            self._note_reported_total(data)
             comments = extract_comments(data)
             status_code = data.get("status_code")
             logger.info(
                 "comment_page_fetched",
                 page=page_idx,
+                segment=segment_index,
                 cursor=cursor,
                 data=data,
                 comments=len(comments),
@@ -243,7 +487,20 @@ class TikTokCommentsSpider(scrapy.Spider):
             if page_idx == 1 and not comments and status_code not in (0, None):
                 raise TikTokBlockedError(f"comment/list status_code={status_code} with zero comments on page 1")
 
+            # Chế độ Android: trang đầu status_code 0 mà không có comment trong khi total > 0, hoặc response thiếu hẳn
+            # status_code/comments, là chặn mềm - không được coi là "video không có comment".
+            if page_idx == 1 and not comments and self._android_active and self._is_android_soft_block(data):
+                raise TikTokBlockedError(
+                    f"Android comment/list returned an empty first page (total={data.get('total')})"
+                )
+
             for comment in comments:
+                comment_id = comment["comment_id"]
+                if comment_id in self._run_comment_ids:
+                    continue
+                self._run_comment_ids.add(comment_id)
+                self._walk_new_comments += 1
+
                 async for item in self._publish_comment(comment):
                     yield item
                 if comment.get("reply_count"):
@@ -253,6 +510,10 @@ class TikTokCommentsSpider(scrapy.Spider):
                     async for item in self._replies_isolated(client, comment):
                         yield item
 
+            next_cursor = self._parse_cursor(data.get("cursor"))
+            if next_cursor is not None and next_cursor > self._walk_end_cursor:
+                self._walk_end_cursor = next_cursor
+
             # status_code 0 + comment rỗng ở trang 1 là video thật sự không có comment (hoặc bị lọc),
             # không phải bị chặn — dừng gọn gàng.
             if page_idx == 1 and not comments and not data.get("has_more"):
@@ -260,13 +521,12 @@ class TikTokCommentsSpider(scrapy.Spider):
 
             if not data.get("has_more"):
                 break
-            next_cursor = data.get("cursor")
-            if next_cursor is None or str(next_cursor) == str(cursor):
+            if next_cursor is None or next_cursor == cursor:
                 break
-            try:
-                cursor = int(next_cursor)
-            except TypeError, ValueError:
-                break
+            cursor = next_cursor
+        else:
+            # Hết số trang cho phép mà TikTok vẫn báo còn comment.
+            self._walk_hit_page_limit = True
 
     async def _publish_comment(self, comment: dict) -> AsyncIterator[TikTokCommentItem]:
         comment_id = comment["comment_id"]
@@ -300,8 +560,10 @@ class TikTokCommentsSpider(scrapy.Spider):
                 return
             except TikTokBlockedError as exc:
                 if attempt == 0:
-                    client = await asyncio.to_thread(TikTokCommentClient, redis_cache=self._cache, synthetic=True)
-                    await asyncio.to_thread(client.warm_session)
+                    # Android: thử lại trên client hiện tại - mở client mới là lease proxy mới, đổi IP của cổng lane ngay dưới
+                    # chân client đang đọc comment cấp một. Đường web giữ nguyên: danh tính mới cho riêng comment này.
+                    if not self._android_active:
+                        client = await self._open_client()
                     continue
                 self._reply_blocks += 1
                 self._replies_skipped += 1
@@ -340,6 +602,7 @@ class TikTokCommentsSpider(scrapy.Spider):
                 has_more=data.get("has_more"),
             )
             for reply in replies:
+                self._run_reply_ids.add(reply["comment_id"])
                 async for item in self._publish_comment(reply):
                     yield item
 

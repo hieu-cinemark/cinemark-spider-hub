@@ -5,8 +5,9 @@ vận hành chốt 13/11/2026: proxy tĩnh vẫn bị ban, dùng proxy xoay cho 
 giây: IP thoát không cố định, nên không có gì để ghim theo IP.
 
 Quy tắc:
-  1. Danh sách của nền tảng = mọi proxy đang bật, không cooldown, có platform = nền tảng đó. Proxy gán cho nền tảng nào thì
-     chỉ nền tảng đó dùng, không dùng chung, không mượn.
+  1. Danh sách = mọi proxy đang bật, không cooldown, cùng nền tảng VÀ cùng pool với tài khoản (platform_proxies.pool_id =
+     platform_accounts.pool_id). Proxy chỉ phục vụ tài khoản cùng pool, không mượn của pool / nền tảng khác; tài khoản không có
+     pool thì không chạy (AccountHasNoPoolError).
   2. Luân phiên: lấy proxy dùng lâu nhất chưa dùng lại (last_used_at cũ nhất) trong danh sách.
   3. Trong lúc job chạy, ENDPOINT của proxy (host:port) chỉ phục vụ tài khoản của job đó (giữ chỗ trong Redis LEASE_SECONDS,
      client gia hạn mỗi request bằng touch(), job xong thì release()). Giữ chỗ theo endpoint chứ không theo id dòng: hai dòng
@@ -28,6 +29,12 @@ from social_crawler.db import d1, d1_pool
 from social_crawler.db.proxies import ProxyRow, proxy_row
 
 logger = get_logger(__name__)
+
+
+class AccountHasNoPoolError(RuntimeError):
+    """Tài khoản chưa thuộc pool nào nên KHÔNG được chạy (không crawl, đăng nhập, nuôi hay bootstrap). Không phải lỗi tạm thời:
+    cố ý KHÔNG kế thừa ProxyPoolExhaustedError nên job không được xếp lại - phải gán tài khoản vào một pool trên dashboard."""
+
 
 # Đủ dài để không mất chỗ giữa hai request của một job; client gọi touch() mỗi request nên job dài vẫn giữ được.
 LEASE_SECONDS = 600
@@ -54,9 +61,9 @@ def _owner(account_key: str) -> str:
     return str(account_key).strip().lower()
 
 
-def _candidates(platform: str) -> list[dict[str, Any]]:
-    """Proxy dùng được của nền tảng (đang bật, không cooldown); proxy dùng lâu nhất chưa dùng lại đứng trước."""
-    return d1_pool.lease_candidates(platform)
+def _candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
+    """Proxy dùng được của pool (đang bật, không cooldown, đúng nền tảng); proxy dùng lâu nhất chưa dùng lại đứng trước."""
+    return d1_pool.lease_candidates(platform, pool_id)
 
 
 def _mark_used(proxy_id: int) -> None:
@@ -66,15 +73,19 @@ def _mark_used(proxy_id: int) -> None:
         logger.warning("proxy_mark_used_failed", proxy_id=proxy_id, error=exc)
 
 
-def claim(platform: str, account_key: str, cache: RedisCache | None = None) -> ProxyRow | None:
-    """Proxy trống tốt nhất cho tài khoản này, đã giữ chỗ cho nó; None khi mọi proxy đang được tài khoản khác dùng / cooldown.
-    Tài khoản đang giữ sẵn một proxy (job trước chưa nhả) thì nhận lại đúng proxy đó."""
+def claim(platform: str, account_key: str, cache: RedisCache | None = None, *, pool_id: str | None) -> ProxyRow | None:
+    """Proxy trống tốt nhất trong ĐÚNG pool của tài khoản này, đã giữ chỗ cho nó; None khi mọi proxy của pool đang được tài khoản
+    khác dùng / cooldown (không mượn proxy pool khác). Tài khoản đang giữ sẵn một proxy (job trước chưa nhả) thì nhận lại đúng
+    proxy đó. pool_id None = tài khoản không có pool: raise AccountHasNoPoolError."""
     owner = _owner(account_key)
+    if not pool_id:
+        logger.error("account_has_no_pool", platform=platform, account=owner, action="claim_proxy")
+        raise AccountHasNoPoolError(f"{platform}: account {owner!r} has no pool, so it must not run")
     cache = cache or RedisCache()
     try:
-        rows = _candidates(platform)
+        rows = _candidates(platform, pool_id)
     except d1.D1Error as exc:
-        logger.error("proxy_candidates_failed", platform=platform, error=exc)
+        logger.error("proxy_candidates_failed", platform=platform, pool_id=pool_id, error=exc)
         return None
     try:
         for row in rows:
@@ -86,9 +97,9 @@ def claim(platform: str, account_key: str, cache: RedisCache | None = None) -> P
                 return proxy_row(row)
     except redis.RedisError as exc:
         # Không giữ được chỗ thì không giao: hai tài khoản có thể rơi vào cùng một IP.
-        logger.error("proxy_lease_failed", platform=platform, error=exc)
+        logger.error("proxy_lease_failed", platform=platform, pool_id=pool_id, error=exc)
         return None
-    logger.info("proxy_all_busy", platform=platform, account=owner, candidates=len(rows))
+    logger.info("proxy_all_busy", platform=platform, account=owner, pool_id=pool_id, candidates=len(rows))
     return None
 
 

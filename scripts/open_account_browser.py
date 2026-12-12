@@ -28,7 +28,7 @@ from social_crawler.core import env  # noqa: F401 - nạp .env
 from social_crawler.db.proxies import proxy_row
 from social_crawler.db.script_connect import connect
 from social_crawler.runtime import proxy_lease
-from social_crawler.runtime.pool import build_proxy_url
+from social_crawler.runtime.pool import AccountHasNoPoolError, build_proxy_url
 
 DEFAULT_ACCOUNTS = (63, 126, 127, 6, 55, 62)
 HOME_URL = {"facebook": "https://www.facebook.com/", "threads": "https://www.threads.com/"}
@@ -94,7 +94,7 @@ def chrome_app_for(platform: str, override: str | None) -> str:
 def load_accounts(ids: list[int]) -> list[dict]:
     with connect() as conn:
         return conn.execute(
-            "SELECT id, platform, account_id, email, enabled, status FROM platform_accounts "
+            "SELECT id, platform, account_id, email, enabled, status, pool_id FROM platform_accounts "
             "WHERE id = ANY(%s) ORDER BY platform, id",
             (ids,),
         ).fetchall()
@@ -105,17 +105,20 @@ def lease_owner(row: dict) -> str:
     return str(row.get("email") or row["account_id"]).strip().lower()
 
 
-def proxy_by_port(platform: str, port: int) -> dict:
-    """Ghi đè: dùng đúng proxy có cổng này trong danh sách của nền tảng."""
+def proxy_by_port(platform: str, port: int, pool_id: str | None) -> dict:
+    """Ghi đè: dùng đúng proxy có cổng này trong danh sách của nền tảng VÀ cùng pool với tài khoản. Tài khoản không có pool thì
+    raise AccountHasNoPoolError (không mở)."""
     if not 1 <= port <= 65535:
         raise ValueError("Proxy port must be between 1 and 65535")
+    if not pool_id:
+        raise AccountHasNoPoolError(f"{platform}: account has no pool, so it must not run")
     with connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM platform_proxies WHERE enabled = true AND platform = %s AND proxy_url LIKE %s",
-            (platform, f"%:{port}"),
+            "SELECT * FROM platform_proxies WHERE enabled = true AND platform = %s AND pool_id = %s AND proxy_url LIKE %s",
+            (platform, pool_id, f"%:{port}"),
         ).fetchall()
     if len(rows) != 1:
-        raise ValueError(f"Port {port}: expected exactly one enabled {platform} proxy")
+        raise ValueError(f"Port {port}: expected exactly one enabled {platform} proxy in the pool of this account")
     return proxy_row(rows[0])
 
 
@@ -123,8 +126,8 @@ def claim_proxy_for(row: dict, port: int | None, cache: RedisCache) -> dict | No
     """Proxy cho lần mở này, đã giữ chỗ endpoint cho tài khoản; None khi mọi proxy của nền tảng đang bận / cooldown."""
     owner = lease_owner(row)
     if port is None:
-        return proxy_lease.claim(row["platform"], owner, cache)
-    proxy = proxy_by_port(row["platform"], port)
+        return proxy_lease.claim(row["platform"], owner, cache, pool_id=row.get("pool_id"))
+    proxy = proxy_by_port(row["platform"], port, row.get("pool_id"))
     key = proxy_lease.LEASE_KEY_TMPL.format(endpoint=proxy_lease.endpoint(proxy["url"]))
     holder = cache.get(key)
     if holder not in (None, owner) or (holder is None and not cache.set_nx(key, owner, proxy_lease.LEASE_SECONDS)):
@@ -183,6 +186,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             proxy = claim_proxy_for(row, args.proxy_port, cache)
+        except AccountHasNoPoolError:
+            # Chưa có lease nào được giữ cho dòng này (lỗi xảy ra trước bước giữ chỗ), nên không có gì để nhả.
+            print(f"BỎ QUA {label}: tài khoản chưa thuộc pool nào")
+            continue
         except ValueError as exc:
             parser.error(str(exc))
         if proxy is None:

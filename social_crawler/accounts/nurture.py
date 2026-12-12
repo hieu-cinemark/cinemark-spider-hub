@@ -121,6 +121,10 @@ def nurture_one(
     except NurtureProxyUnavailable as exc:
         logger.warning("nurture_skipped_no_proxy", platform=platform, account=account_key, error=exc)
         return "skipped"
+    except pool.AccountHasNoPoolError as exc:
+        # Tài khoản chưa thuộc pool: bỏ qua riêng tài khoản này, không làm hỏng cả vòng nuôi.
+        logger.warning("account_nurture_skipped_no_pool", platform=platform, account=account_key, error=exc)
+        return "skipped"
 
     browser = launch_chromium(pw, headless=headless, proxy=playwright_proxy)
     outcome = "failed"
