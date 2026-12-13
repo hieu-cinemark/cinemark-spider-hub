@@ -14,6 +14,7 @@ from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
 from social_crawler.spiders.common.comet_graphql_client import CometGraphQLClient
 from tests.support import cfg
 
+
 class FakeCache:
     def __init__(self):
         self.data = {}

@@ -133,20 +133,7 @@ REDIS_PORT=6379
 REDIS_DB=0
 REDIS_PASSWORD=
 
-# Optional: log in automatically instead of pausing for manual browser login.
-# JSON array, every key required (use "" for anything an account doesn't have).
-# See social_crawler/spiders/facebook/auth/accounts.py for field details.
-FACEBOOK_ACCOUNTS=[{"id":"you@example.com","password":"...","2fa":"","cookie":"","token":"","email":""}]
-
-# Optional: proxy for the ongoing curl_cffi replay traffic (recommended -
-# spreads load across IPs). Scheme must NOT be included in the value.
-FACEBOOK_PROXY_URL=<proxy_host>:<proxy_port>
-FACEBOOK_PROXY_USERNAME=
-FACEBOOK_PROXY_PASSWORD=
-# Whether the one-time login browser should also use the proxy above (off by
-# default - a proxy IP that doesn't match the account's usual geography is
-# what triggers a captcha on a fresh login).
-FACEBOOK_LOGIN_USE_PROXY=false
+# Tài khoản và proxy không còn là biến môi trường: nằm trong D1 (platform_accounts / platform_proxies), sửa ở dashboard.
 
 # Optional: push warnings/errors/milestones to a Telegram chat
 TELEGRAM_BOT_TOKEN=
@@ -228,7 +215,7 @@ broker:
 python -m social_crawler.consumer.main
 ```
 
-`deploy/systemd/spider-hub-crawl-consumer.service` runs this as a service
+`deploy/systemd/spider-hub-crawl.service` runs this as a service
 (`deploy/systemd/install.sh` installs it) - restarts on failure, and a
 message that's mid-flight when the process dies isn't lost (its Kafka
 offset isn't committed yet, so it's redelivered on restart).

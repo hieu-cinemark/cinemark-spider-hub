@@ -2,7 +2,7 @@
 
 Package Python của spider-hub: nhận lệnh cào từ cinemark-api, chạy spider, đẩy bài và bình luận lên Kafka cho
 cinemark-api xử lý. Không có HTTP server. Điểm vào duy nhất của production là `python -m social_crawler.consumer.main`
-(service systemd `spider-hub-crawl-consumer`). Tài liệu luồng đầy đủ: [../docs/FLOW.md](../docs/FLOW.md).
+(service systemd `spider-hub-crawl`). Tài liệu luồng đầy đủ: [../docs/FLOW.md](../docs/FLOW.md).
 
 ## Các file
 

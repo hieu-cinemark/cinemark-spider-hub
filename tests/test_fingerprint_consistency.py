@@ -19,6 +19,7 @@ import pytest
 
 from social_crawler.core import fingerprint
 
+
 def _capture_headers(impersonate: str, *, method: str = "GET", headers: dict[str, str] | None = None) -> dict[str, str]:
     """Header mà curl_cffi thật sự gửi đi khi impersonate=impersonate (và header override
     nếu có - mô phỏng đúng cách client replay gửi request)."""

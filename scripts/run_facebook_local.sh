@@ -3,7 +3,12 @@
 # Trước khi chạy lần đầu: đặt CRAWLER_PLATFORMS=facebook_public,threads,tiktok trên VPS.
 set -euo pipefail
 
-VPS="${VPS_SSH:-root@160.191.54.31}"
+# Bắt buộc đặt VPS_SSH_TARGET (dạng user@host), không có mặc định để tránh lộ địa chỉ máy chủ trong repo.
+if [ -z "${VPS_SSH_TARGET:-}" ]; then
+  echo "Thiếu biến môi trường VPS_SSH_TARGET (ví dụ: VPS_SSH_TARGET=user@host)" >&2
+  exit 1
+fi
+VPS="$VPS_SSH_TARGET"
 VPS_PORT="${VPS_SSH_PORT:-7076}"
 LOCAL_KAFKA_CONTAINER="${LOCAL_KAFKA_CONTAINER:-cinemark-workspace-kafka-1}"
 REDIS_LOCAL_PORT=16379

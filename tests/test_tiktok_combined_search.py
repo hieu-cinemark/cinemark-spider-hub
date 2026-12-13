@@ -7,6 +7,7 @@ from social_crawler.consumer import common
 from social_crawler.consumer.jobs import search
 from social_crawler.runtime import pool
 
+
 @pytest.fixture(autouse=True)
 def _combine_on(monkeypatch):
     monkeypatch.setattr(search, "get_setting", lambda key: True)

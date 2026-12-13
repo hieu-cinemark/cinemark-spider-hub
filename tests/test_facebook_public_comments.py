@@ -14,6 +14,7 @@ import pytest
 from social_crawler.spiders.facebook.auth import public_comments as public
 from social_crawler.spiders.facebook.features.comments import public_comments as spider_module
 
+
 class Cache:
     def __init__(self, data=None):
         self.data = data or {}

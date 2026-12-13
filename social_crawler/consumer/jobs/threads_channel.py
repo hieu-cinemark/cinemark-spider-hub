@@ -5,7 +5,7 @@ Tìm kiếm và bình luận Threads vẫn dùng tài khoản; job này không �
 đợi khi nó vơi. Bài gửi lên raw_posts với source="page" như page_feed, nên ingest gắn phim theo nội dung.
 
 Lối ra: mọi proxy nền tảng "public" không gán tài khoản, lần lượt theo vòng; không có thì đi thẳng IP máy.
-Bị chặn (401/403/429/HTML) thì lối ra đó nghỉ THREADS_CHANNEL_COOLDOWN_MINUTES. Riêng proxy xoay vòng (ip_type =
+Bị chặn (401/403/429/HTML) thì lối ra đó nghỉ threads_channel_cooldown_minutes (dashboard). Riêng proxy xoay vòng (ip_type =
 'rotating', mỗi request một IP): 16/11/2026 Threads trả 401 cho một số IP của dải xoay - cùng kênh, lần này 401 lần sau đọc
 được - nên bị chặn ngay trang đầu thì thử lại ROTATING_RETRIES lần (IP mới) trước khi cho cả lối ra nghỉ.
 """

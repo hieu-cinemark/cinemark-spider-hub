@@ -27,7 +27,7 @@ Không đưa link/key thật vào git. Dùng cổng HTTP của gói, không dùn
 cổng này. `HOST:HTTP_PORT` phải khớp chính xác `platform_proxies.proxy_url` mà tài
 khoản Facebook đang ghim; không trộn tên miền ở một nơi với IP ở nơi còn lại.
 
-Giữ `META_ROTATE_ON_ACCOUNT_SWITCH=1` (mặc định). Chỉ thêm nguồn chưa đủ: tài khoản
+Chỉ thêm nguồn chưa đủ: tài khoản
 phải được gán đúng proxy và thông tin xác thực tương ứng trong cấu hình proxy hiện có.
 
 ## Xác nhận và lỗi
