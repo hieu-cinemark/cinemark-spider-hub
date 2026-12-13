@@ -377,6 +377,8 @@ async def _run_one_youtube_job(cache: RedisCache, lane: int) -> bool:
 async def run_youtube_lane(lane: int) -> None:
     lanes.set_worker_lane(lane)
     cache = RedisCache()
+    # Khoá "job đang chạy" của làn (crawl_job:youtube:lane<N>, cả làn 0) còn sót từ tiến trình trước: dashboard hiện mãi "Đang thu thập".
+    await asyncio.to_thread(clear_leftover_job_key, "youtube")
     logger.info("youtube_lane_started", lane=lane)
     while True:
         try:

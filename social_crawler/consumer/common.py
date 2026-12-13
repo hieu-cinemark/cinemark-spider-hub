@@ -177,7 +177,13 @@ def crawl_job_key(platform: str) -> str:
         return "crawl_job:facebook:public"
     lane = current_lane() if platform == "facebook" else worker_lane() if platform in ("tiktok", "youtube") else None
     base = CRAWL_JOB_KEY_TMPL.format(platform=platform)
-    return f"{base}:lane{lane}" if lane else base
+    # Làn YouTube đánh số từ 0 (số làn dùng để chia proxy): làn 0 cũng phải có hậu tố, nếu không nó trùng key không hậu tố của
+    # vòng Kafka YouTube, và vòng đó xoá key này mỗi lần khởi động lại (clear_leftover_job_key) nên dashboard mất job đang chạy.
+    if platform == "youtube" and lane is not None:
+        return f"{base}:lane{lane}"
+    if lane:
+        return f"{base}:lane{lane}"
+    return base
 
 
 CRAWL_JOB_CANCEL_KEY_TMPL = "crawl_job_cancel:{run_id}"

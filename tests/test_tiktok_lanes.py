@@ -203,3 +203,16 @@ def test_running_job_key_and_subprocess_lane(monkeypatch):
     lanes.set_worker_lane(None)
     monkeypatch.setenv(lanes.WORKER_LANE_ENV, "2")
     assert lanes.worker_lane() == 2
+
+
+
+def test_youtube_lane_zero_has_its_own_job_key():
+    """Làn YouTube 0 không được trùng key không hậu tố của vòng Kafka YouTube (vòng đó xoá key này mỗi lần khởi động lại)."""
+    lanes.set_current_lane(None)
+    lanes.set_worker_lane(0)
+    try:
+        assert crawl_job_key("youtube") == "crawl_job:youtube:lane0"
+        assert crawl_job_key("tiktok") == "crawl_job:tiktok"
+    finally:
+        lanes.set_worker_lane(None)
+    assert crawl_job_key("youtube") == "crawl_job:youtube"
