@@ -349,6 +349,9 @@ def forget_removed_cookies(client, removed: set[str]) -> None:
 
 
 def refresh(client) -> bool:
+    """Làm mới token phiên bằng một GET trang chủ Facebook với cookie của client, không theo chuyển hướng. Trả True khi trang
+    trả đúng tài khoản (USER_ID khớp c_user) và có fb_dtsg, rồi lưu token; trả False khi bị chuyển hướng (ghi lại nơi chuyển tới)
+    hoặc trang không chứng minh được đã đăng nhập. Tín hiệu đăng xuất / checkpoint / hạn chế thì ném lỗi tương ứng."""
     from social_crawler.spiders.common.comet_errors import TRANSPORT_ERRORS
     from social_crawler.spiders.facebook.auth.sdk_fallback import check_response, raise_network_stop
 
@@ -365,7 +368,29 @@ def refresh(client) -> bool:
         raise_network_stop(client, exc)
     client._check_session_headers(response)
     if 300 <= response.status_code < 400:
-        logger.warning("facebook_http_refresh_redirected", status=response.status_code)
+        # Ghi nơi Facebook chuyển tới (bỏ query) và máy/proxy: 302 về /login, /checkpoint hay chỉ đổi tên miền là ba lỗi khác nhau.
+        from social_crawler.db import account_events
+        from social_crawler.spiders.common.comet_errors import url_without_query
+
+        location = url_without_query(dict(response.headers).get("location", ""))
+        proxy_url = None
+        proxy_cfg = getattr(client, "_proxy_cfg", None)
+        if proxy_cfg:
+            proxy_url = proxy_cfg.get("url")
+        logger.warning(
+            "facebook_http_refresh_redirected",
+            status=response.status_code,
+            location=location,
+            proxy=proxy_url,
+        )
+        account_events.record(
+            "facebook",
+            getattr(client, "_account", None),
+            "http_refresh_redirected",
+            status=response.status_code,
+            location=location,
+            proxy=proxy_url,
+        )
         return False
     check_response(client, response)
     tokens = extract_tokens(response.text)
