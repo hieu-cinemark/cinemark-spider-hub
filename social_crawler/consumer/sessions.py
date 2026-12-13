@@ -113,6 +113,7 @@ async def ensure_facebook_session(
     if await asyncio.to_thread(facebook_session_is_cached, account):
         return True
 
+    from social_crawler.spiders.common.comet_errors import AccountRestrictedError
     from social_crawler.spiders.facebook.auth.graphql_client import (
         FacebookGraphQLClient,
         NetworkError,
@@ -140,7 +141,9 @@ async def ensure_facebook_session(
                 raise
             except Exception as exc:
                 # Lease hoặc proxy đang bận: job được xếp lại, nên không được khoá tài khoản khỏi việc làm mới.
-                if not isinstance(exc.__cause__, pool.ProxyPoolExhaustedError):
+                # Tài khoản đã được cho nghỉ (hạn chế / chuyển hướng bảo mật): nghỉ là đủ, không đặt thêm khoá lỗi 30 phút.
+                rested_already = isinstance(exc, AccountRestrictedError)
+                if not isinstance(exc.__cause__, pool.ProxyPoolExhaustedError) and not rested_already:
                     cache.set(fail_key, 1, ttl_seconds=1800)
                 raise
             if not refreshed:

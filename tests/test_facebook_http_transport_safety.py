@@ -351,17 +351,88 @@ def refresh_client(result):
         _html_headers=dict,
         _check_session_headers=Mock(),
         _rest_restricted_account=Mock(),
-        _proxy_cfg={"url": "http://proxy:1"},
+        _proxy_cfg={"url": "proxy:1"},
+        _account="a@x",
+        _redis=Mock(get=Mock(return_value="a@x")),
+        ACTIVE_ACCOUNT_REDIS_KEY="facebook:active_account",
         REQUEST_TIMEOUT=(1, 1),
     )
 
-def test_refresh_redirect_fails_without_resting_the_account():
+@pytest.fixture
+def exit_ip_env(monkeypatch):
+    """Giả lập đo IP thoát, ghi sự kiện, cho nghỉ và nhả làn; không chạm mạng/DB."""
+    env = SimpleNamespace(
+        get=Mock(return_value=SimpleNamespace(status_code=200, text="9.9.9.9\n")),
+        events=Mock(),
+        rest=Mock(return_value=True),
+        release=Mock(),
+        alert=Mock(),
+    )
+    monkeypatch.setattr(http_refresh.requests, "get", env.get)
+    from social_crawler.db import account_events, accounts
+    from social_crawler.runtime import lanes
+
+    monkeypatch.setattr(account_events, "record", env.events)
+    monkeypatch.setattr(accounts, "rest_account_until", env.rest)
+    monkeypatch.setattr(lanes, "release_account", env.release)
+    monkeypatch.setattr(http_refresh.logger, "error", env.alert)
+    monkeypatch.setattr(http_refresh.logger, "warning", Mock())
+    return env
+
+def test_refresh_redirect_fails_without_resting_the_account(exit_ip_env):
     client = refresh_client(
         SimpleNamespace(status_code=302, headers={"location": "https://web.facebook.com/"}, text="")
     )
     assert http_refresh.refresh(client) is False
     client._rest_restricted_account.assert_not_called()
     client._check_session_headers.assert_called_once()
+    exit_ip_env.rest.assert_not_called()
+    exit_ip_env.alert.assert_not_called()
+    assert exit_ip_env.events.call_args.args[2] == "http_refresh_redirected"
+    assert exit_ip_env.events.call_args.kwargs["exit_ip"] == "9.9.9.9"
+
+def test_refresh_hacked_protection_rests_account_and_raises(exit_ip_env):
+    client = refresh_client(
+        SimpleNamespace(
+            status_code=302, headers={"location": "https://www.facebook.com/hacked-protection/details/?x=1"}, text=""
+        )
+    )
+    with pytest.raises(core.AccountRestrictedError):
+        http_refresh.refresh(client)
+    exit_ip_env.rest.assert_called_once()
+    assert exit_ip_env.rest.call_args.args[:2] == ("facebook", "a@x")
+    exit_ip_env.release.assert_called_once()
+    client._redis.delete.assert_called_once_with("facebook:active_account")
+    assert client._session_dead is True
+    assert exit_ip_env.alert.call_args.args[0] == "facebook_security_redirect_account_rested"
+    assert exit_ip_env.alert.call_args.kwargs["telegram"] is True
+    assert exit_ip_env.alert.call_args.kwargs["exit_ip"] == "9.9.9.9"
+    names = [call.args[2] for call in exit_ip_env.events.call_args_list]
+    assert names == ["http_refresh_redirected", "security_redirect"]
+    assert exit_ip_env.events.call_args_list[1].kwargs["exit_ip"] == "9.9.9.9"
+    # Không phải lỗi phiên chết: không xoá cookie/phiên.
+    client._rest_restricted_account.assert_not_called()
+
+def test_refresh_redirect_with_failed_exit_ip_measurement_still_works(exit_ip_env):
+    exit_ip_env.get.side_effect = cr.RequestsError("boom")
+    client = refresh_client(
+        SimpleNamespace(status_code=302, headers={"location": "https://web.facebook.com/"}, text="")
+    )
+    assert http_refresh.refresh(client) is False
+    assert exit_ip_env.events.call_args.kwargs["exit_ip"] is None
+
+def test_exit_ip_measurement_bypasses_facebook_pacing(exit_ip_env):
+    client = refresh_client(
+        SimpleNamespace(status_code=302, headers={"location": "https://web.facebook.com/"}, text="")
+    )
+    client._session.get = Mock(return_value=client._session.get.return_value)
+    assert http_refresh.refresh(client) is False
+    # Session Facebook chỉ được gọi một lần (trang chủ); IP đo bằng request riêng qua proxy, không cookie.
+    assert client._session.get.call_count == 1
+    client._throttle.assert_called_once()
+    assert exit_ip_env.get.call_args.args[0] == http_refresh.EXIT_IP_URL
+    assert exit_ip_env.get.call_args.kwargs["proxies"]["https"] == "http://proxy:1"
+    assert "cookies" not in exit_ip_env.get.call_args.kwargs
 
 def test_refresh_403_still_rests_the_account():
     client = refresh_client(SimpleNamespace(status_code=403, headers={}, text="", content=b""))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import time
 from contextlib import ExitStack
@@ -29,6 +30,12 @@ logger = get_logger(__name__)
 PUBLIC_DOCS_KEY = "facebook:public_operations:v1"
 RESTRICTION_ERROR_CODES = {"368", "1675004"}
 RESTRICTION_PHRASES = ("rate limit exceeded", "misusing this feature")
+
+# Facebook chuyển trang chủ sang /hacked-protection/ (13/12/2026): tín hiệu bảo mật, tài khoản nghỉ chừng này giờ.
+SECURITY_REDIRECT_REST_HOURS = float(os.getenv("FACEBOOK_SECURITY_REDIRECT_REST_HOURS", "12"))
+SECURITY_REDIRECT_PATH = "/hacked-protection/"
+EXIT_IP_URL = "https://api.ipify.org"
+EXIT_IP_TIMEOUT_SECONDS = 5
 
 
 def logout_signal(headers) -> str | None:
@@ -348,11 +355,73 @@ def forget_removed_cookies(client, removed: set[str]) -> None:
     client._cache = {**client._cache, "cookies": {k: v for k, v in current.items() if k not in removed}}
 
 
+def measure_exit_ip(client) -> str | None:
+    """IP thoát hiện tại của proxy mà client đang dùng, đo bằng một request riêng (không cookie, không qua PacedSession) nên
+    không tính vào hạn mức hay nhịp request Facebook. Không bao giờ ném lỗi; không đo được thì trả None."""
+    proxy_cfg = getattr(client, "_proxy_cfg", None)
+    if not proxy_cfg:
+        return None
+    try:
+        from social_crawler.runtime.pool import build_proxy_url
+
+        proxy_url = build_proxy_url(proxy_cfg)
+        response = requests.get(
+            EXIT_IP_URL,
+            proxies={"http": proxy_url, "https": proxy_url},
+            timeout=EXIT_IP_TIMEOUT_SECONDS,
+        )
+        if response.status_code != 200:
+            return None
+        text = response.text.strip()
+        if text:
+            return text[:64]
+        return None
+    except Exception as exc:  # noqa: BLE001 - đo IP chỉ để ghi log, không được làm hỏng lượt làm mới
+        logger.warning("facebook_exit_ip_unavailable", error_type=type(exc).__name__)
+        return None
+
+
+def rest_security_redirect(client, location: str, proxy_url: str | None, exit_ip: str | None) -> None:
+    """Facebook chuyển sang /hacked-protection/: cho tài khoản nghỉ SECURITY_REDIRECT_REST_HOURS giờ, báo Telegram, ghi sự kiện
+    và nhả khỏi làn. Phiên vẫn hợp lệ nên giữ nguyên cookie/storage_state, không ghi "dead"."""
+    from datetime import UTC, datetime, timedelta
+
+    from social_crawler.db import account_events
+    from social_crawler.db.accounts import rest_account_until
+    from social_crawler.runtime.lanes import release_account
+
+    client._session_dead = True
+    account = getattr(client, "_account", None)
+    until = datetime.now(tz=UTC) + timedelta(hours=SECURITY_REDIRECT_REST_HOURS)
+    rested = rest_account_until("facebook", account, until)
+    account_events.record(
+        "facebook",
+        account,
+        "security_redirect",
+        location=location,
+        proxy=proxy_url,
+        exit_ip=exit_ip,
+        rest_hours=SECURITY_REDIRECT_REST_HOURS if rested else None,
+    )
+    logger.error(
+        "facebook_security_redirect_account_rested",
+        telegram=True,
+        account=account,
+        location=location,
+        proxy=proxy_url,
+        exit_ip=exit_ip,
+        rest_hours=SECURITY_REDIRECT_REST_HOURS if rested else None,
+    )
+    if client._redis.get(client.ACTIVE_ACCOUNT_REDIS_KEY) == account:
+        client._redis.delete(client.ACTIVE_ACCOUNT_REDIS_KEY)
+    release_account(account, client._redis)
+
+
 def refresh(client) -> bool:
     """Làm mới token phiên bằng một GET trang chủ Facebook với cookie của client, không theo chuyển hướng. Trả True khi trang
     trả đúng tài khoản (USER_ID khớp c_user) và có fb_dtsg, rồi lưu token; trả False khi bị chuyển hướng (ghi lại nơi chuyển tới)
     hoặc trang không chứng minh được đã đăng nhập. Tín hiệu đăng xuất / checkpoint / hạn chế thì ném lỗi tương ứng."""
-    from social_crawler.spiders.common.comet_errors import TRANSPORT_ERRORS
+    from social_crawler.spiders.common.comet_errors import TRANSPORT_ERRORS, AccountRestrictedError
     from social_crawler.spiders.facebook.auth.sdk_fallback import check_response, raise_network_stop
 
     client._throttle()
@@ -377,11 +446,14 @@ def refresh(client) -> bool:
         proxy_cfg = getattr(client, "_proxy_cfg", None)
         if proxy_cfg:
             proxy_url = proxy_cfg.get("url")
+        # Facebook đánh giá từng request theo IP thoát của proxy xoay lúc đó, nên ghi lại IP ngay sau khi bị chuyển hướng.
+        exit_ip = measure_exit_ip(client)
         logger.warning(
             "facebook_http_refresh_redirected",
             status=response.status_code,
             location=location,
             proxy=proxy_url,
+            exit_ip=exit_ip,
         )
         account_events.record(
             "facebook",
@@ -390,7 +462,11 @@ def refresh(client) -> bool:
             status=response.status_code,
             location=location,
             proxy=proxy_url,
+            exit_ip=exit_ip,
         )
+        if SECURITY_REDIRECT_PATH in urlsplit(location).path:
+            rest_security_redirect(client, location, proxy_url, exit_ip)
+            raise AccountRestrictedError("Facebook redirected to hacked-protection; account rested")
         return False
     check_response(client, response)
     tokens = extract_tokens(response.text)
