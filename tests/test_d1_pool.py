@@ -14,7 +14,7 @@ CREATE TABLE platform_accounts (
   token TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', email_password TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   last_checked_at TEXT, last_check_status TEXT, last_check_note TEXT, status TEXT NOT NULL DEFAULT 'active',
-  cooldown_until TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, last_used_at TEXT, nurture_only INTEGER NOT NULL DEFAULT 0, pool_id TEXT);
+  cooldown_until TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, last_used_at TEXT, nurture_only INTEGER NOT NULL DEFAULT 0, pool_id TEXT, session_host TEXT);
 CREATE TABLE platform_proxies (
   id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL DEFAULT 'all', proxy_url TEXT NOT NULL,
   username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '', login_use_proxy INTEGER NOT NULL DEFAULT 0,
@@ -357,3 +357,18 @@ def test_guest_proxy_paths_ignore_pools(db):
     add_proxy(db, "9.9.9.9:9", platform="tiktok", pool_id=None)
     assert proxies.claim_proxy("facebook")["url"] == "1.1.1.1:1"
     assert [p["url"] for p in proxies.list_proxies_without_meta_accounts()] == ["9.9.9.9:9"]
+
+
+def test_session_host_claim_is_atomic_and_set_overrides(db, monkeypatch):
+    add_account(db, "a1")
+    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+
+    assert d1_pool.get_session_host("facebook", "a1@x.com") is None
+    assert d1_pool.claim_session_host("facebook", "a1@x.com", "mac") is True
+    assert d1_pool.claim_session_host("facebook", "a1@x.com", "vps") is False
+    assert d1_pool.get_session_host("facebook", "a1@x.com") == "mac"
+    assert d1_pool.get_accounts("facebook")[0]["session_host"] == "mac"
+    assert d1_pool.set_session_host("facebook", "a1@x.com", "vps") is True
+    assert d1_pool.get_session_host("facebook", "a1@x.com") == "vps"
+    assert d1_pool.set_session_host("facebook", "a1@x.com", None) is True
+    assert d1_pool.claim_session_host("facebook", "a1@x.com", "vps") is True

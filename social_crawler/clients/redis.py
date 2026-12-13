@@ -243,8 +243,9 @@ class RedisCache:
         """
         return int(self._client.eval(script, 1, self._key(key), floor, ttl_seconds))
 
-    def set_nx(self, key: str, value: Any, ttl_seconds: int) -> bool:
-        """Ghi key chỉ khi chưa tồn tại (SET NX EX) - khoá giữa các làn consumer. Redis lỗi -> False."""
+    def set_nx(self, key: str, value: Any, ttl_seconds: int | None) -> bool:
+        """Ghi key chỉ khi chưa tồn tại (SET NX EX) - khoá giữa các làn consumer. `ttl_seconds=None` = không hết hạn.
+        Redis lỗi -> False."""
         try:
             return bool(
                 self._client.set(self._key(key), json.dumps(value, ensure_ascii=False), nx=True, ex=ttl_seconds)
@@ -252,6 +253,22 @@ class RedisCache:
         except redis.RedisError as exc:
             self._log_op_failed("set_nx", key, exc)
             return False
+
+    def read_raw(self, key: str) -> tuple[str | None, int | None]:
+        """Giá trị thô (chuỗi JSON, không giải mã) và TTL còn lại tính bằng mili giây của key; (None, None) khi key không có.
+        TTL None = key không hết hạn. Dùng để chép nguyên một key sang Redis khác mà vẫn giữ hạn."""
+        full = self._key(key)
+        raw = self._client.get(full)
+        if raw is None:
+            return None, None
+        ttl_ms = self._client.pttl(full)
+        if ttl_ms is None or ttl_ms < 0:
+            return raw, None
+        return raw, int(ttl_ms)
+
+    def write_raw(self, key: str, raw: str, ttl_ms: int | None) -> None:
+        """Ghi giá trị thô (chuỗi JSON đã có sẵn) kèm TTL mili giây; ttl_ms None = không hết hạn. Cặp với read_raw."""
+        self._client.set(self._key(key), raw, px=ttl_ms)
 
     def scan_keys(self, pattern: str) -> list[str]:
         """Key (đã bỏ prefix) khớp mẫu glob `pattern`, duyệt bằng SCAN (không chặn Redis). Redis lỗi -> []."""

@@ -10,6 +10,7 @@ Script một lần / chẩn đoán, không chạy tự động. Chạy từ gố
 | `audit_proxy_sources.py` | Khảo sát CHỈ ĐỌC các nguồn proxy trên D1. |
 | `check_facebook_local.py` | Kiểm tra trước khi chạy Facebook trên Mac: Kafka và Redis qua tunnel đúng là của VPS. |
 | `get_otp.py` | Helper chạy tay: in mã TOTP hiện tại của một dòng platform_accounts. |
+| `handoff_session.py` | Chuyển một phiên Facebook giữa Mac và VPS (chép key phiên kèm TTL, ghi cookie mới về DB, đặt chủ sở hữu trên cả hai Redis, xoá phiên ở máy nguồn). Có `--dry-run`, `--show-owner`. |
 | `measure_proxy_ip.py` | Đo IP thoát của một proxy nhiều lần để biết nó tĩnh hay tự xoay. |
 | `open_account_browser.py` | Mở Chrome thật cho từng tài khoản qua đúng proxy đã gán để người vận hành đăng nhập/cập nhật phiên. |
 | `preflight_browser.py` | Kiểm tra môi trường đăng nhập mà không chạm tài khoản hay Facebook: mở đúng trình duyệt mà mọi đường xác thực dùng (patchright, BROWSER_CHROMIUM_CHANNEL) trên about:blank, so phiên bản thật với hồ sơ dấu vân tay, và thử Redis. |

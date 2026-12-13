@@ -19,7 +19,11 @@ from social_crawler.db.d1 import D1Error
 
 logger = get_logger(__name__)
 
-_ACCOUNT_FIELDS = "account_id, password, totp_secret, cookie, token, email, email_password"
+_ACCOUNT_FIELDS = "account_id, password, totp_secret, cookie, token, email, email_password, session_host"
+# Cột session_host (khoá phiên theo máy, 13/12/2026) có thể chưa được migrate: khi D1 báo thiếu cột thì bỏ nó khỏi câu SQL và coi như
+# không có khoá (chạy như trước), log một lần.
+_SESSION_HOST_COLUMN = "session_host"
+_session_host_available = True
 _PROXY_FIELDS = "id, platform, proxy_url, username, password, login_use_proxy, ip_type, provider_key, provider_ref"
 # strftime cho cooldown tính trong SQL: cùng độ rộng với d1.iso (SS.mmm + 000 = microsecond).
 _SQL_NOW_PLUS = "strftime('%Y-%m-%dT%H:%M:%f000+00:00', 'now', '+' || {minutes} || ' minutes')"
@@ -27,6 +31,26 @@ _COOLDOWN_MAX_EXPONENT = 20
 # Tài khoản không có pool thì KHÔNG được chọn để chạy (crawl / đăng nhập / nuôi / bootstrap).
 _IN_POOL = "pool_id IS NOT NULL"
 _KEY_MATCH = "(lower(coalesce(email, '')) = lower(?) OR lower(account_id) = lower(?))"
+
+def session_host_available() -> bool:
+    """False khi cột platform_accounts.session_host chưa tồn tại trên D1 (chưa áp migration): không có khoá phiên theo máy."""
+    return _session_host_available
+
+
+def _query_accounts(sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    """d1.query cho các câu có _ACCOUNT_FIELDS: thiếu cột session_host (chưa migrate) thì bỏ cột đó và chạy lại, log một lần."""
+    global _session_host_available
+    if not _session_host_available:
+        return d1.query(sql.replace(", " + _SESSION_HOST_COLUMN, ""), params)
+    try:
+        return d1.query(sql, params)
+    except D1Error as exc:
+        if "no such column" not in str(exc) or _SESSION_HOST_COLUMN not in str(exc):
+            raise
+        _session_host_available = False
+        logger.warning("db_session_host_column_missing", error=exc)
+        return d1.query(sql.replace(", " + _SESSION_HOST_COLUMN, ""), params)
+
 
 def _acct(row: dict[str, Any]) -> dict[str, str]:
     from social_crawler.db.accounts import account_dict
@@ -53,7 +77,7 @@ def nurture_only_accounts(platform: str) -> dict[str, str | None]:
 
 def get_accounts(platform: str) -> list[dict[str, str]]:
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
             "AND (cooldown_until IS NULL OR cooldown_until <= ?) ORDER BY last_used_at ASC, id ASC",
@@ -88,7 +112,7 @@ def is_account_usable(platform: str, key: str, *, allow_default: bool = False) -
 
 def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict[str, str]]:
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND status != 'checkpoint' AND (? OR cooldown_until IS NULL OR cooldown_until <= ?) "
             "ORDER BY last_used_at ASC, id ASC",
@@ -106,7 +130,7 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, s
         else ""
     )
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} AND last_check_status = ?"
             + guard
             + " ORDER BY id ASC",
@@ -131,7 +155,7 @@ def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
 def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str, str] | None:
     """LRU + giữ chỗ trong MỘT câu UPDATE (xem docstring module)."""
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             "UPDATE platform_accounts SET last_used_at = ? WHERE id = ("
             f"SELECT id FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
             "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
@@ -148,7 +172,7 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str
 
 def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND id = ?", [platform, row_id]
         )
     except D1Error as exc:
@@ -158,7 +182,7 @@ def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
 
 def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
     try:
-        rows = d1.query(
+        rows = _query_accounts(
             # updated_at chỉ lấy ở đây (không đưa vào _ACCOUNT_FIELDS): chỉ so sánh phiên Redis với cookie DB mới cần nó.
             f"SELECT {_ACCOUNT_FIELDS}, updated_at FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
             [platform, needle, needle],
@@ -178,6 +202,62 @@ def get_account_pk(platform: str, needle: str) -> int | None:
         logger.error("db_get_account_pk_failed", platform=platform, error=exc)
         return None
     return int(rows[0]["id"]) if rows else None
+
+def get_session_host(platform: str, needle: str) -> str | None:
+    """Máy đang sở hữu phiên của tài khoản (cột session_host); None khi chưa ai nhận, không có dòng, hoặc cột chưa migrate.
+    D1 lỗi thì raise D1Error: chỗ gọi quyết định cho qua hay bỏ qua tài khoản."""
+    global _session_host_available
+    if not _session_host_available:
+        return None
+    try:
+        rows = d1.query(
+            f"SELECT session_host FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+            [platform, needle, needle],
+        )
+    except D1Error as exc:
+        if "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return None
+        raise
+    if not rows:
+        return None
+    value = rows[0].get("session_host")
+    if value is None:
+        return None
+    return str(value).strip() or None
+
+
+def claim_session_host(platform: str, needle: str, host: str) -> bool:
+    """Nhận quyền sở hữu phiên cho `host` nếu chưa ai giữ (một câu UPDATE nguyên tử). True = dòng đã được ghi bởi lời gọi này.
+    Cột chưa migrate thì False. D1 lỗi thì raise D1Error."""
+    global _session_host_available
+    if not _session_host_available:
+        return False
+    try:
+        rows = d1.query(
+            "UPDATE platform_accounts SET session_host = ? WHERE platform = ? AND "
+            f"{_KEY_MATCH} AND (session_host IS NULL OR session_host = '') RETURNING id",
+            [host, platform, needle, needle],
+        )
+    except D1Error as exc:
+        if "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return False
+        raise
+    return bool(rows)
+
+
+def set_session_host(platform: str, needle: str, host: str | None) -> bool:
+    """Đặt (hoặc xoá khi host=None) chủ sở hữu phiên, bất kể đang là ai - dùng khi chuyển phiên giữa hai máy. True = có dòng khớp.
+    D1 lỗi (kể cả thiếu cột) thì raise D1Error."""
+    rows = d1.query(
+        f"UPDATE platform_accounts SET session_host = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+        [host, platform, needle, needle],
+    )
+    return bool(rows)
+
 
 def session_setup_blocked(platform: str, needle: str) -> bool:
     try:

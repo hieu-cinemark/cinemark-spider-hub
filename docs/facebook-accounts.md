@@ -188,3 +188,40 @@ Thứ tự triển khai (đúng thứ tự này, nếu không FB/Threads/TikTok 
 
 Migration tự seed mỗi nền tảng đang có tài khoản hoặc proxy một pool `pool_default_<platform>` tên "Mặc định" (trừ proxy `public`/`all`) và
 gán mọi tài khoản + proxy hiện có vào đó, nên sau deploy mọi thứ chạy như cũ cho tới khi người vận hành chia lại pool.
+
+## Chuyển phiên giữa Mac và VPS (13/12/2026)
+
+Mỗi máy một Redis, nên một phiên chạy ở máy này rồi dựng lại ở máy kia từ cookie DB (cũ hơn cookie đã xoay) sẽ bị chuyển tới
+`/hacked-protection/`. Quy tắc: **một phiên Facebook chỉ do một máy dùng.**
+
+- Chủ sở hữu nằm ở cột `platform_accounts.session_host` trên D1 `cinemark-config-db` (dùng chung hai máy, nên hai máy không thể
+  cùng nhận một tài khoản). Giá trị = tên máy (hostname, hoặc biến môi trường `FACEBOOK_SESSION_HOST` nếu đặt). Làn và
+  `ensure_facebook_session` bỏ qua tài khoản thuộc máy khác (log `facebook_account_owned_by_other_host`, tối đa một lần mỗi giờ;
+  tài khoản không bị đánh dấu chết); cột trống thì máy đầu tiên dùng nó nhận luôn (UPDATE nguyên tử). Kết quả kiểm tra được
+  nhớ 60 giây trong Redis cục bộ. D1 không trả lời: chỉ chạy tiếp khi lần kiểm tra gần nhất cho biết chủ là máy này, ngược lại
+  bỏ qua tài khoản.
+- Cột chưa migrate: spider-hub log một lần `db_session_host_column_missing` rồi chạy như cũ (không khoá), nên deploy spider-hub
+  trước migration không làm dừng cào.
+
+### Triển khai lần đầu
+1. Áp migration `0002_session_host.sql` cho `cinemark-config-db` (repo cinemark, `apps/api`).
+2. Deploy spider-hub ở cả hai máy; đặt `FACEBOOK_SESSION_HOST` nếu tên máy không ổn định.
+3. TRƯỚC khi bật lại cào, trên Mac chạy `.venv/bin/python -m scripts.handoff_session <tài khoản> --show-owner` cho từng tài khoản
+   đang dùng. Cột trống nghĩa là máy nào dùng trước sẽ nhận - nếu cả hai máy đang chạy Facebook, hãy đặt chủ rõ ràng bằng
+   handoff (dưới đây) hoặc dừng một máy.
+
+### Chuyển phiên
+Dừng việc đang chạy tài khoản đó ở máy nguồn (script từ chối khi còn khoá làn, lease, con trỏ active), rồi trên Mac (Redis VPS
+qua tunnel `127.0.0.1:16379`):
+
+```
+.venv/bin/python -m scripts.handoff_session 63 --to-host <tên máy VPS> --to-redis-host 127.0.0.1 --to-redis-port 16379 --dry-run
+.venv/bin/python -m scripts.handoff_session 63 --to-host <tên máy VPS> --to-redis-host 127.0.0.1 --to-redis-port 16379
+.venv/bin/python -m scripts.handoff_session 63 --show-owner      # đọc session_host trên D1
+.venv/bin/python -m scripts.handoff_session 63 --release         # xoá session_host để máy nào dùng trước nhận lại
+```
+
+Script chép storage_state, browser_identity, session_cache, comments_query, replies_query, http_operations (giữ TTL), xoá
+`http_refresh_failed` / `protocol_pause` / `empty_node` / `cookie_db_sync` ở đích, ghi cookie mới nhất về D1 một lần, đặt
+`session_host` = máy đích rồi xoá phiên ở nguồn (ghi D1 lỗi thì giữ nguyên phiên ở nguồn). Mật khẩu Redis đích:
+`--to-redis-password` hoặc `HANDOFF_TO_REDIS_PASSWORD`. Chuyển ngược lại: chạy từ máy đang giữ phiên, đích là Redis của máy kia.

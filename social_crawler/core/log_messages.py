@@ -136,6 +136,7 @@ MESSAGES: dict[str, str] = {
     "db_record_cookie_check_failed": "DB: lỗi ghi kết quả kiểm tra cookie",
     "db_record_proxy_outcome_failed": "DB: lỗi ghi kết quả dùng proxy",
     "db_rest_account_failed": "DB: lỗi cho tài khoản nghỉ",
+    "db_session_host_column_missing": "DB: chưa có cột session_host (chưa áp migration), tạm không khoá phiên theo máy",
     "db_session_setup_blocked_failed": "DB: lỗi ghi trạng thái khởi tạo phiên bị chặn",
     "db_update_account_cookie_failed": "DB: lỗi cập nhật cookie tài khoản",
     "db_update_tiktok_identity_failed": "DB: lỗi cập nhật danh tính TikTok",
@@ -146,6 +147,8 @@ MESSAGES: dict[str, str] = {
     "error_burst_detected": "Phát hiện lỗi dồn dập",
     "error_burst_tracking_failed": "Không theo dõi được lỗi dồn dập",
     # Facebook
+    "facebook_account_owned_by_other_host": "Facebook: tài khoản đang thuộc máy khác, máy này bỏ qua",
+    "facebook_account_owner_check_failed": "Facebook: không kiểm tra được máy sở hữu tài khoản (D1 lỗi)",
     "facebook_browser_direct_no_proxy": "Facebook: mở trình duyệt trực tiếp, không proxy",
     "facebook_consent_page_not_passed": "Facebook: chưa vượt được trang đồng ý",
     "facebook_consent_page_seen": "Facebook: gặp trang đồng ý",

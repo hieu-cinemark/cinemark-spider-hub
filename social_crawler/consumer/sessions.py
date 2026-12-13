@@ -25,7 +25,7 @@ from social_crawler.constants.threads import (
 from social_crawler.consumer.common import PYTHON_BIN, TOKEN_REFRESH_QUERY, CrawlJobSkipped, logger
 from social_crawler.consumer.process import run_subprocess
 from social_crawler.db.accounts import is_account_usable
-from social_crawler.runtime import pool
+from social_crawler.runtime import pool, session_owner
 from social_crawler.spiders.common.comet_graphql_client import is_search_recipe
 
 
@@ -94,6 +94,16 @@ def _keep_recipes_alive(account: str | None = None) -> None:
             cache.set(key, retained, ttl_seconds=RECIPE_TTL)
 
 
+def _facebook_account_available_here(account: str | None) -> bool:
+    """False khi tài khoản (hoặc tài khoản active nếu không chỉ định) đang thuộc máy khác (runtime/session_owner.py): job bỏ
+    qua, tài khoản không bị đánh dấu chết. Chưa ai sở hữu thì máy này nhận luôn. Không có tài khoản cụ thể thì cho qua."""
+    cache = RedisCache()
+    target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
+    if target == DEFAULT_ACCOUNT_KEY:
+        return True
+    return session_owner.claim_or_check(cache, target)
+
+
 async def ensure_facebook_session(
     account: str | None = None,
     *,
@@ -109,6 +119,8 @@ async def ensure_facebook_session(
     # với vòng lặp consumer của threads/tiktok (xem run()) - một lời gọi Redis chậm/treo ở đây
     # sẽ làm treo luôn việc poll Kafka của chúng, đúng kiểu dính chéo giữa các nền tảng mà việc
     # tách mỗi nền tảng một vòng lặp sinh ra để loại bỏ.
+    if not await asyncio.to_thread(_facebook_account_available_here, account):
+        raise CrawlJobSkipped("facebook account is owned by another host")
     await asyncio.to_thread(_keep_recipes_alive, account)
     if await asyncio.to_thread(facebook_session_is_cached, account):
         return True

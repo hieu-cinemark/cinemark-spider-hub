@@ -35,6 +35,8 @@ def account_dict(row: dict[str, Any]) -> Account:
         "email_password": row["email_password"],
         # Thời điểm người vận hành lưu cookie mới (cookie_db_sync không đổi cột này): dùng để biết phiên trong Redis có cũ hơn không.
         "updated_at": row.get("updated_at"),
+        # Máy đang sở hữu phiên Facebook của tài khoản (runtime/session_owner.py); None/"" = chưa ai nhận (hoặc chưa migrate cột).
+        "session_host": row.get("session_host"),
     }
 
 
@@ -142,6 +144,26 @@ def get_account_pk(platform: str, key: str) -> int | None:
     bằng device_id)."""
     needle = (key or "").strip()
     return d1_pool.get_account_pk(platform, needle) if needle else None
+
+
+def session_host_available() -> bool:
+    """False khi cột platform_accounts.session_host chưa có trên D1 (chưa áp migration): không có khoá phiên theo máy."""
+    return d1_pool.session_host_available()
+
+
+def get_session_host(platform: str, key: str) -> str | None:
+    """Máy đang sở hữu phiên của tài khoản (email hoặc account_id); None = chưa ai nhận. D1 lỗi thì raise D1Error."""
+    return d1_pool.get_session_host(platform, (key or "").strip())
+
+
+def claim_session_host(platform: str, key: str, host: str) -> bool:
+    """Nhận phiên cho `host` nếu chưa ai giữ (nguyên tử). D1 lỗi thì raise D1Error."""
+    return d1_pool.claim_session_host(platform, (key or "").strip(), host)
+
+
+def set_session_host(platform: str, key: str, host: str | None) -> bool:
+    """Đặt/xoá chủ sở hữu phiên bất kể đang là ai (chuyển phiên). D1 lỗi thì raise D1Error."""
+    return d1_pool.set_session_host(platform, (key or "").strip(), host)
 
 
 def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:

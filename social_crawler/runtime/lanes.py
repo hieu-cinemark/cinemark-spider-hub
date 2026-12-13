@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
 from social_crawler.db.accounts import get_accounts, get_accounts_by_check_status
-from social_crawler.runtime import account_lease
+from social_crawler.runtime import account_lease, session_owner
 from social_crawler.spiders.facebook.auth.accounts import account_key as fb_account_key
 
 logger = get_logger(__name__)
@@ -134,6 +134,9 @@ def _ready_accounts(cache: RedisCache, share: str | None = None, *, ignore_hour_
         key = fb_account_key(account.get("email") or account["id"])
         if account_lease.holder("facebook", key, cache):  # đang đăng nhập tay / Restore / nuôi: làn dùng tài khoản khác
             continue
+        # Phiên đang do máy khác dùng (Mac <-> VPS): không nhận, không log ở đây (chỉ đọc) - xem runtime/session_owner.py.
+        if session_owner.is_owned_by_other(account):
+            continue
         used = used_today(key, cache)
         # Cùng ngưỡng với search_budget.ensure_budget (kể cả giai đoạn tài khoản mới / tăng dần sau khi nghỉ). Trước 18/11/2026
         # ở đây chỉ so với hạn mức đầy đủ: làn nhận tài khoản đang trong giai đoạn tăng dần, ensure_budget lập tức cho nó nghỉ
@@ -197,6 +200,10 @@ def lane_account(lane: int, cache: RedisCache | None = None, share: str | None =
             # Khoá của chính làn này mà key tài khoản đã mất (khoá số trơn trước lần deploy này): nhận lại, đổi sang chủ mới.
             cache.set(lock, _owner(lane), ttl_seconds=ttl)
             claimed = True
+        if claimed and not session_owner.claim_or_check(cache, key):
+            # Máy khác vừa nhận tài khoản giữa lúc lọc và lúc khoá: trả khoá, thử tài khoản kế tiếp (không đánh dấu hỏng).
+            cache.delete_if_equals(lock, _owner(lane))
+            continue
         if claimed:
             cache.set(_lane_key(lane), key, ttl_seconds=ttl)
             logger.info("facebook_lane_account_claimed", lane=lane, account=key, until_seconds=ttl)

@@ -108,3 +108,12 @@ def set_setting(monkeypatch):
         values[key] = value
 
     return _set
+
+
+@pytest.fixture(autouse=True)
+def _no_session_host_lock(monkeypatch):
+    """Khoá phiên theo máy đọc/ghi cột session_host trên D1: mặc định test coi như cột chưa migrate (không khoá, không chạm D1).
+    Test của chính khoá này (test_handoff_session.py) tự bật bằng fixture `hosts`."""
+    from social_crawler.db import accounts
+
+    monkeypatch.setattr(accounts, "session_host_available", lambda: False)
