@@ -112,6 +112,14 @@ def seed(cache, account: str) -> dict | None:
     identity = cache.get(IDENTITY_KEY.format(account=account)) or {}
     ua = identity.get("user_agent") if state else None
     row = None
+    if state and not ua:
+        # State do chính seed dựng từ cookie DB (mốc imported_at = updated_at của dòng DB) mà danh tính chưa kịp lưu (lần dựng
+        # recipe trước hỏng): UA của đúng cookie DB đó là UA gốc của phiên, lấy lại từ DB. State nhập tay / đăng nhập mới thì
+        # không bao giờ mượn UA trong DB.
+        row = get_account_by_key("facebook", account)
+        ua = _db_user_agent_for_state(state, row)
+        if ua:
+            cache.set(IDENTITY_KEY.format(account=account), {"user_agent": ua})
     built_from_db_at = None
     if not state:
         if account == fb.DEFAULT_ACCOUNT_KEY:
@@ -148,7 +156,9 @@ def seed(cache, account: str) -> dict | None:
         return None
     if built_from_db_at is not None:
         # Phiên mới dựng từ cookie DB: lưu storage_state kèm mốc, để lần xoay cookie đầu tiên không tạo state "không rõ nguồn".
+        # Lưu luôn UA gốc của cookie: nếu bước dựng recipe sau đó hỏng, lần sau vẫn đọc được UA thay vì từ chối cookie.
         save_browser_state(cache, account, {**state, IMPORTED_AT_KEY: built_from_db_at})
+        cache.set(IDENTITY_KEY.format(account=account), {"user_agent": ua})
     return {
         "recipe_source": SOURCE,
         "transport": "curl_cffi",
@@ -158,6 +168,29 @@ def seed(cache, account: str) -> dict | None:
         "cookies": cookies,
         "body_static": {"__a": "1", "__comet_req": "15"},
     }
+
+
+def _db_user_agent_for_state(state: dict, row: dict | None) -> str | None:
+    """UA trong cookie DB, chỉ khi state được dựng từ đúng cookie DB đó: cùng c_user và mốc imported_at bằng updated_at của
+    dòng DB. Ngược lại trả None."""
+    from social_crawler.spiders.facebook.auth.cookies import extract_facebook_user_agent, parse_cookie_header
+
+    if not row or not isinstance(state, dict):
+        return None
+    db_epoch = db_time_to_epoch(row.get("updated_at"))
+    state_epoch = state.get(IMPORTED_AT_KEY)
+    if db_epoch is None or state_epoch is None:
+        return None
+    if abs(float(state_epoch) - db_epoch) > 1:
+        return None
+    raw = parse_cookie_header(row.get("cookie") or "")
+    state_user = None
+    for cookie in state.get("cookies", []):
+        if cookie.get("name") == "c_user":
+            state_user = cookie.get("value")
+    if not raw.get("c_user") or raw.get("c_user") != state_user:
+        return None
+    return extract_facebook_user_agent(raw)
 
 
 def is_http_recipe(recipe) -> bool:

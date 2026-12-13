@@ -213,6 +213,51 @@ def test_seed_replaces_stale_state_with_db_cookie(database, monkeypatch):
     assert recipe["headers"]["user-agent"] == NEW_UA
 
 
+def test_seed_from_db_also_saves_user_agent_identity(database, monkeypatch):
+    from social_crawler.spiders.facebook.auth import sdk_fallback
+
+    monkeypatch.setattr(db_accounts, "is_account_usable", lambda *args: True)
+    monkeypatch.setattr(db_accounts, "session_setup_blocked", lambda *args: False)
+    monkeypatch.setattr(sdk_fallback, "enabled", lambda: True)
+    cache = FakeCache()
+
+    sdk_fallback.seed(cache, ACCOUNT)
+
+    # Bước dựng recipe sau đó có thể hỏng; lần seed sau vẫn phải có UA (13/12/2026: cookie_refused missing_user_agent trên VPS).
+    assert cache.get(IDENTITY)["user_agent"] == NEW_UA
+
+
+def test_seed_recovers_user_agent_for_state_built_from_db(database, monkeypatch):
+    from social_crawler.spiders.facebook.auth import sdk_fallback
+
+    monkeypatch.setattr(db_accounts, "is_account_usable", lambda *args: True)
+    monkeypatch.setattr(db_accounts, "session_setup_blocked", lambda *args: False)
+    monkeypatch.setattr(sdk_fallback, "enabled", lambda: True)
+    cache = FakeCache()
+    built = fb_cookies.build_storage_state_from_cookies(fb_cookies.parse_cookie_header(db_cookie_header()))
+    cache.set(STATE_KEY, {**built, IMPORTED_AT_KEY: DB_EPOCH})
+
+    recipe = sdk_fallback.seed(cache, ACCOUNT)
+
+    assert recipe["headers"]["user-agent"] == NEW_UA
+    assert cache.get(IDENTITY)["user_agent"] == NEW_UA
+
+
+def test_seed_never_borrows_db_user_agent_for_imported_state(database, monkeypatch):
+    from social_crawler.spiders.facebook.auth import sdk_fallback
+
+    monkeypatch.setattr(db_accounts, "is_account_usable", lambda *args: True)
+    monkeypatch.setattr(db_accounts, "session_setup_blocked", lambda *args: False)
+    monkeypatch.setattr(sdk_fallback, "enabled", lambda: True)
+    cache = FakeCache()
+    # Nhập tay sau lần lưu DB: mốc khác updated_at, không được gắn UA của cookie DB.
+    built = fb_cookies.build_storage_state_from_cookies(fb_cookies.parse_cookie_header(db_cookie_header()))
+    cache.set(STATE_KEY, {**built, IMPORTED_AT_KEY: DB_EPOCH + 600})
+
+    assert sdk_fallback.seed(cache, ACCOUNT) is None
+    assert cache.get(IDENTITY) is None
+
+
 def test_import_cookies_stamps_state(monkeypatch):
     from social_crawler.runtime import account_lease
 
