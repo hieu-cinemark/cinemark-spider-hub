@@ -179,6 +179,8 @@ def test_client_rereads_cache_after_acquiring_the_lease(monkeypatch):
     from social_crawler.spiders.facebook.auth import identity
 
     monkeypatch.setattr(identity, "runtime_system", lambda: "Linux")
+    # Dòng DB không có cookie: bước so phiên Redis với DB không có gì để nạp lại (và test không được gọi D1 thật).
+    monkeypatch.setattr("social_crawler.db.accounts.get_account_by_key", lambda platform, key: {"id": "123"})
     recipe = {
         "captured_at": 1,
         "body_static": {},

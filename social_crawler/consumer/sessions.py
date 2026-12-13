@@ -133,7 +133,9 @@ async def ensure_facebook_session(
         try:
             try:
                 client = FacebookGraphQLClient(redis_cache=cache, account=target)
-                refreshed = bool(client._cache.get("doc_id")) if existing is None else refresh(client)
+                # Phiên vừa được dựng lại từ cookie DB (client đã làm trong constructor) thì không cần làm mới từ recipe cũ.
+                rebuilt = existing is None or getattr(client, "_session_reloaded_from_db", False)
+                refreshed = bool(client._cache.get("doc_id")) if rebuilt else refresh(client)
             except RequestBudgetExceeded:
                 raise
             except Exception as exc:

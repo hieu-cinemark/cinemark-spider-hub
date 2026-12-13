@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 from patchright.sync_api import Playwright
@@ -22,7 +23,9 @@ from social_crawler.spiders.facebook.auth.accounts import account_key as normali
 from social_crawler.spiders.facebook.auth.accounts import next_account
 from social_crawler.spiders.facebook.auth.browser_interaction import BASE_DIR, launch_chromium
 from social_crawler.spiders.facebook.auth.cookies import (
+    IMPORTED_AT_KEY,
     REQUIRED_LOGIN_COOKIES,
+    browser_storage_state,
     build_storage_state_from_cookies,
     parse_cookie_header,
 )
@@ -160,6 +163,7 @@ def _get_authenticated_context(
                     account=account_key,
                 )
             raise RuntimeError(failure_reason)
+        stored_state = {**stored_state, IMPORTED_AT_KEY: time.time()}
         redis_cache.set(state_key, stored_state)
         logger.info(
             "imported_cookie_from_account",
@@ -258,7 +262,11 @@ def _get_authenticated_context(
             save_native_state(redis_cache, account_key, context)
         else:
             context = new_context(
-                browser, account_key=account_key, redis_cache=redis_cache, storage_state=stored_state, **context_kwargs
+                browser,
+                account_key=account_key,
+                redis_cache=redis_cache,
+                storage_state=browser_storage_state(stored_state),
+                **context_kwargs,
             )
             page = context.new_page()
 

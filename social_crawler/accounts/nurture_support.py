@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,10 @@ from social_crawler.db.accounts import (
 )
 from social_crawler.runtime import pool
 from social_crawler.spiders.facebook.auth.accounts import account_key as fb_account_key
+from social_crawler.spiders.facebook.auth.cookies import IMPORTED_AT_KEY, extract_user_agent, parse_cookie_header
 from social_crawler.spiders.facebook.auth.cookies import (
     build_storage_state_from_cookies as fb_state_from_cookies,
 )
-from social_crawler.spiders.facebook.auth.cookies import extract_user_agent, parse_cookie_header
 from social_crawler.spiders.threads.auth.accounts import account_key as threads_account_key
 from social_crawler.spiders.threads.auth.cookies import build_storage_state_from_cookies as threads_state_from_cookies
 
@@ -80,6 +81,8 @@ def load_state(platform: str, account: dict[str, str], redis_cache: RedisCache, 
     stored = builder(cookies)
     if not _valid_state(stored, cfg["required_cookies"]):
         return None
+    if platform == "facebook":
+        stored = {**stored, IMPORTED_AT_KEY: time.time()}
     redis_cache.set(state_key, stored)
     logger.info("nurture_imported_cookie", platform=platform, account=account_key)
     return stored

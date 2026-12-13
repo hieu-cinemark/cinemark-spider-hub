@@ -159,7 +159,8 @@ def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
 def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
     try:
         rows = d1.query(
-            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+            # updated_at chỉ lấy ở đây (không đưa vào _ACCOUNT_FIELDS): chỉ so sánh phiên Redis với cookie DB mới cần nó.
+            f"SELECT {_ACCOUNT_FIELDS}, updated_at FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
             [platform, needle, needle],
         )
     except D1Error as exc:

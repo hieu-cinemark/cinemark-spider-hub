@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 
 from curl_cffi.requests.impersonate import BrowserTypeLiteral
 
@@ -106,7 +107,7 @@ def new_facebook_context(browser, account_key=None, *, redis_cache=None, **kwarg
 
 
 def save_native_state(cache, account, context):
-    from social_crawler.spiders.facebook.auth.cookies import RECIPE_KEY_TEMPLATES, save_browser_state
+    from social_crawler.spiders.facebook.auth.cookies import IMPORTED_AT_KEY, RECIPE_KEY_TEMPLATES, save_browser_state
 
     state = context.storage_state()
     identity = context._facebook_native_identity
@@ -121,4 +122,7 @@ def save_native_state(cache, account, context):
                 cache.delete(key)
         cache.set(IDENTITY_KEY.format(account=account), identity)
         context._facebook_identity_saved = True
+        if new_login:
+            # Đăng nhập mới là cookie mới nhất: đóng dấu giờ này để không bị nạp đè bằng cookie cũ hơn trong DB.
+            state = {**state, IMPORTED_AT_KEY: time.time()}
     save_browser_state(cache, account, state)

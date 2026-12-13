@@ -56,7 +56,12 @@ from social_crawler.spiders.facebook.auth.browser_interaction import (
     natural_scroll,
     new_context,
 )
-from social_crawler.spiders.facebook.auth.cookies import extract_user_agent, parse_cookie_header
+from social_crawler.spiders.facebook.auth.cookies import (
+    browser_storage_state,
+    carry_imported_at,
+    extract_user_agent,
+    parse_cookie_header,
+)
 from social_crawler.spiders.facebook.auth.identity import BrowserIdentityError
 
 logger = get_logger(__name__)
@@ -129,7 +134,9 @@ def nurture_one(
     browser = launch_chromium(pw, headless=headless, proxy=playwright_proxy)
     outcome = "failed"
     try:
-        context = new_context(browser, account_key=account_key, storage_state=stored, **context_kwargs)
+        context = new_context(
+            browser, account_key=account_key, storage_state=browser_storage_state(stored), **context_kwargs
+        )
         page = context.new_page()
         page.goto(cfg["home"], wait_until="domcontentloaded", timeout=60_000)
         human_wait(page, 2500, 3500)
@@ -199,7 +206,8 @@ def nurture_one(
 
         if was_warned(page, platform, account_key, "end", proxy_row):
             return "failed"
-        redis_cache.set(cfg["state_key"].format(account=account_key), context.storage_state())
+        final_state_key = cfg["state_key"].format(account=account_key)
+        redis_cache.set(final_state_key, carry_imported_at(redis_cache.get(final_state_key), context.storage_state()))
         record_cookie_check(platform, account["id"], status="alive", note=None)
         if proxy_row is not None:
             pool.release_proxy(proxy_row, success=True)

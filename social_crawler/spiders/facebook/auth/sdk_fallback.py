@@ -18,7 +18,15 @@ from curl_cffi import CurlOpt, requests
 from social_crawler.constants import facebook as fb
 from social_crawler.core.logger import get_logger
 from social_crawler.db import account_events
-from social_crawler.spiders.facebook.auth.cookies import RECIPE_TTL, build_storage_state_from_cookies
+from social_crawler.spiders.facebook.auth.cookies import (
+    IMPORTED_AT_KEY,
+    RECIPE_TTL,
+    SESSION_UNVERIFIED,
+    build_storage_state_from_cookies,
+    db_time_to_epoch,
+    ensure_session_current,
+    save_browser_state,
+)
 from social_crawler.spiders.facebook.auth.operation_fallback import (
     MAX_BYTES,
     SourceUnavailable,
@@ -94,12 +102,17 @@ def seed(cache, account: str) -> dict | None:
 
     if not is_account_usable("facebook", account):
         return None
+    # Phiên Redis cũ hơn cookie người vận hành vừa lưu trong DB (hoặc không rõ nguồn) thì dựng lại từ DB, không phát lại phiên cũ.
+    if ensure_session_current(cache, account) == SESSION_UNVERIFIED:
+        logger.warning("facebook_http_setup_blocked", account=account)
+        return None
     state = cache.get(fb.STATE_REDIS_KEY_TMPL.format(account=account))
     # Có trạng thái đã nhập thì nó là chuẩn, kể cả phần metadata bị thiếu.
     # Không bao giờ gắn User-Agent cũ trong DB vào phiên mới nhập.
     identity = cache.get(IDENTITY_KEY.format(account=account)) or {}
     ua = identity.get("user_agent") if state else None
     row = None
+    built_from_db_at = None
     if not state:
         if account == fb.DEFAULT_ACCOUNT_KEY:
             return None
@@ -107,6 +120,7 @@ def seed(cache, account: str) -> dict | None:
         raw = parse_cookie_header((row or {}).get("cookie") or "")
         ua = extract_facebook_user_agent(raw)
         state = build_storage_state_from_cookies(raw)
+        built_from_db_at = db_time_to_epoch((row or {}).get("updated_at")) or time.time()
     cookies = {
         c["name"]: c["value"]
         for c in state.get("cookies", [])
@@ -132,6 +146,9 @@ def seed(cache, account: str) -> dict | None:
     if account != fb.DEFAULT_ACCOUNT_KEY and session_setup_blocked("facebook", account):
         logger.warning("facebook_http_setup_blocked", account=account)
         return None
+    if built_from_db_at is not None:
+        # Phiên mới dựng từ cookie DB: lưu storage_state kèm mốc, để lần xoay cookie đầu tiên không tạo state "không rõ nguồn".
+        save_browser_state(cache, account, {**state, IMPORTED_AT_KEY: built_from_db_at})
     return {
         "recipe_source": SOURCE,
         "transport": "curl_cffi",

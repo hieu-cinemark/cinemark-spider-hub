@@ -199,6 +199,23 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
             # Giữ tới hết tiến trình spider (runtime/account_lease.py); tài khoản bận thì đi đúng đường proxy bận bên dưới.
             account_lease.acquire(self.PLATFORM, self._account, "crawl", self._redis)
             lease_acquired = True
+            self._session_reloaded_from_db = False
+            if self.PLATFORM == "facebook":
+                # Dashboard chỉ ghi cookie mới vào DB; phiên cũ trong Redis của máy này phải bị bỏ trước khi phát (xem
+                # cookies.ensure_session_current). Lỗi DB thì không phát lại phiên Redis.
+                from social_crawler.spiders.facebook.auth.cookies import (
+                    SESSION_RELOADED,
+                    SESSION_UNVERIFIED,
+                    ensure_session_current,
+                )
+
+                freshness = ensure_session_current(self._redis, self._account)
+                if freshness == SESSION_UNVERIFIED:
+                    raise SessionExpiredError("Facebook session could not be verified against the database cookie")
+                if freshness == SESSION_RELOADED:
+                    # Recipe cũ đã bị xoá: dựng lại từ cookie DB qua seed bên dưới, không coi là "bị vô hiệu lúc chờ lease".
+                    cached = None
+                    self._session_reloaded_from_db = True
             # Đọc lại sau khi có lease: người giữ trước có thể vừa lưu cookie mới. Bản đọc lúc chưa có lease có thể đã cũ.
             leased = self._redis.get(self.CACHE_REDIS_KEY_TMPL.format(account=self._account))
             self._check_protocol_pause()
@@ -827,6 +844,16 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
         from social_crawler.db.accounts import get_account_by_key, record_cookie_check, rest_account_until
 
         self._redis.delete(self.CACHE_REDIS_KEY_TMPL.format(account=self._account))
+        if self.PLATFORM == "facebook":
+            # Facebook giữ thêm storage_state và các recipe comment/reply: để lại chúng thì lần dựng phiên sau phát lại đúng
+            # cookie vừa bị từ chối. Cố ý GIỮ danh tính trình duyệt (IDENTITY_KEY): đó là UA/hệ điều hành của chính cookie,
+            # cookie mới của người vận hành sẽ ghi đè khi nạp lại từ DB. Threads có cấu trúc khoá khác nên không đụng tới.
+            from social_crawler.constants.facebook import STATE_REDIS_KEY_TMPL
+            from social_crawler.spiders.facebook.auth.cookies import RECIPE_KEY_TEMPLATES
+
+            self._redis.delete(STATE_REDIS_KEY_TMPL.format(account=self._account))
+            for template in RECIPE_KEY_TEMPLATES:
+                self._redis.delete(template.format(account=self._account))
         if self._redis.get(self.ACTIVE_ACCOUNT_REDIS_KEY) == self._account:
             self._redis.delete(self.ACTIVE_ACCOUNT_REDIS_KEY)
         if self.PLATFORM == "facebook":

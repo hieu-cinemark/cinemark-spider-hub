@@ -184,7 +184,7 @@ def test_imported_cookie_without_origin_ua_does_not_reuse_db_identity(environmen
     with pytest.raises(core.SessionExpiredError):
         FacebookGraphQLClient(redis_cache=environment.cache, account="test")
     assert not environment.calls
-    accounts.get_account_by_key.assert_not_called()
+    # Bước so phiên với DB có tra dòng tài khoản, nhưng dòng không có cookie nên không có gì để nạp lại: UA DB vẫn không được dùng.
     core.account_lease.release.assert_called_once()
 
 @pytest.mark.parametrize("status", [403, 429])

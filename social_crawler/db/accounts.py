@@ -33,6 +33,8 @@ def account_dict(row: dict[str, Any]) -> Account:
         # Mật khẩu của chính email khôi phục (không phải của tài khoản nền tảng) - cần để đăng
         # nhập hộp thư đó lấy mã xác minh, chưa luồng đăng nhập nào dùng, hiện chỉ được mang theo.
         "email_password": row["email_password"],
+        # Thời điểm người vận hành lưu cookie mới (cookie_db_sync không đổi cột này): dùng để biết phiên trong Redis có cũ hơn không.
+        "updated_at": row.get("updated_at"),
     }
 
 
