@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import os
+import random
+import string
 import time
 import uuid
 
@@ -63,6 +65,96 @@ ASSET_HEADERS = {
 
 def enabled() -> bool:
     return os.getenv("FACEBOOK_GQL_FALLBACK_ENABLED", "1").lower() not in {"0", "false", "off", ""}
+
+
+def full_body_enabled() -> bool:
+    """Cờ FACEBOOK_FULL_BODY (mặc định tắt): bật thì request GraphQL qua HTTP recipe dựng body/header giống Chrome thật."""
+    return os.getenv("FACEBOOK_FULL_BODY", "0").lower() not in {"0", "false", "off", ""}
+
+
+def new_session_token() -> str:
+    """Giá trị __s: ba cụm 6 ký tự chữ thường + số, sinh một lần cho mỗi client và giữ nguyên suốt phiên."""
+    alphabet = string.ascii_lowercase + string.digits
+    groups = []
+    for _ in range(3):
+        groups.append("".join(random.choice(alphabet) for _ in range(6)))
+    return ":".join(groups)
+
+
+def to_base36(value: int) -> str:
+    """Số nguyên dương sang base36 chữ thường, đúng dạng __req của Chrome."""
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if value <= 0:
+        return "0"
+    result = ""
+    while value > 0:
+        value, remainder = divmod(value, 36)
+        result = digits[remainder] + result
+    return result
+
+
+def compute_jazoest(fb_dtsg: str) -> str:
+    """jazoest = "2" + tổng mã ord của fb_dtsg."""
+    return "2" + str(sum(ord(char) for char in fb_dtsg))
+
+
+def build_full_body(static: dict, cookies: dict, user_agent: str, session_token: str) -> dict:
+    """Dựng phần trường chung của body theo thứ tự của Chrome thật. __req chỉ là chỗ giữ chỗ: giá trị thật gán lúc gửi.
+    Trường nào không có nguồn thì bỏ, không bịa."""
+    c_user = str(cookies.get("c_user") or "")
+    fb_dtsg = str(static.get("fb_dtsg") or "")
+    rev = static.get("__rev")
+    is_macos = "Macintosh" in (user_agent or "")
+    values = {
+        "av": c_user,
+        "__aaid": "0",
+        "__user": c_user,
+        "__a": static.get("__a") or "1",
+        "__req": "1",
+        "__hs": static.get("__hs"),
+        "dpr": static.get("dpr") or ("2" if is_macos else "1"),
+        "__ccg": static.get("__ccg") or "EXCELLENT",
+        "__rev": rev,
+        "__s": session_token,
+        "__hsi": static.get("__hsi"),
+        "__comet_req": static.get("__comet_req"),
+        "fb_dtsg": fb_dtsg,
+        "jazoest": compute_jazoest(fb_dtsg) if fb_dtsg else None,
+        "lsd": static.get("lsd"),
+        "__spin_r": static.get("__spin_r") or rev,
+        "__spin_b": static.get("__spin_b") or "trunk",
+        "__spin_t": static.get("__spin_t"),
+        "__crn": static.get("__crn"),
+    }
+    body = {}
+    for key in fb.FULL_BODY_FIELD_ORDER:
+        value = values.get(key)
+        if value is None or value == "":
+            continue
+        body[key] = str(value)
+    # Trường lạ còn lại trong recipe giữ nguyên, đặt sau các trường đã biết.
+    for key, value in static.items():
+        if key in body or key in values:
+            continue
+        body[key] = value
+    return body
+
+
+def full_body_headers(transport: dict, cookies: dict) -> dict[str, str]:
+    """Header riêng của fetch GraphQL (chỉ gắn vào POST): priority u=1, Client Hints đầy đủ, accept-language theo cookie locale."""
+    headers = dict(fb.FULL_BODY_FETCH_HEADERS)
+    target = transport.get("target") or ""
+    full_version_list = fb.FULL_BODY_FULL_VERSION_LIST.get(target)
+    if full_version_list:
+        headers["sec-ch-ua-full-version-list"] = full_version_list
+    if target.endswith("_macos"):
+        headers["sec-ch-ua-platform-version"] = fb.FULL_BODY_PLATFORM_VERSION_MACOS
+    locale = str(cookies.get("locale") or "")
+    if locale.startswith("vi"):
+        headers["accept-language"] = fb.FULL_BODY_ACCEPT_LANGUAGE_VI
+    else:
+        headers["accept-language"] = fb.FULL_BODY_ACCEPT_LANGUAGE_EN
+    return headers
 
 
 def templates():

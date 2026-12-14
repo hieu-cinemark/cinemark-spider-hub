@@ -14,6 +14,7 @@ from curl_cffi import requests
 
 from social_crawler.accounts import cookie_db_sync
 from social_crawler.accounts.account_warning import find_marker
+from social_crawler.constants import facebook as fb
 from social_crawler.core.logger import get_logger
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime.facebook_pacing import PacedSession
@@ -66,6 +67,13 @@ def extract_tokens(text: str) -> dict[str, str]:
         "lsd": [r'"LSD",\[\],\{"token":"([^"]+)"', r'"name":"lsd","value":"([^"]+)"'],
         "__rev": [r'"__rev"\s*:\s*(\d+)', r'"server_revision"\s*:\s*(\d+)'],
         "__hsi": [r'"hsi"\s*:\s*"(\d+)"'],
+        # Các trường SiteData chỉ dùng khi bật FACEBOOK_FULL_BODY; chỉ có trong kết quả khi tìm thấy.
+        "__hs": [r'"haste_session"\s*:\s*"([^"]+)"'],
+        "__spin_r": [r'"__spin_r"\s*:\s*(\d+)'],
+        "__spin_b": [r'"__spin_b"\s*:\s*"([^"]+)"'],
+        "__spin_t": [r'"__spin_t"\s*:\s*(\d+)'],
+        "dpr": [r'"pr"\s*:\s*(\d+(?:\.\d+)?)'],
+        "__ccg": [r'"connectionClass"\s*:\s*"([^"]+)"'],
     }.items():
         for pattern in patterns:
             match = re.search(pattern, text)
@@ -274,6 +282,11 @@ def discover_public(cache, *, proxy_id=None, pages=None) -> dict[str, str]:
 
 
 def save_tokens(client, tokens: dict[str, str]) -> None:
+    from social_crawler.spiders.facebook.auth.sdk_fallback import full_body_enabled
+
+    if not full_body_enabled():
+        # Cờ tắt: không lưu các trường chỉ dành cho body đầy đủ, để body gửi đi giữ nguyên như cũ.
+        tokens = {key: value for key, value in tokens.items() if key not in fb.FULL_BODY_ONLY_FIELDS}
     cookies = dict(client._cache["cookies"])
     jar = client._session.cookies.get_dict()
     if isinstance(jar, dict):

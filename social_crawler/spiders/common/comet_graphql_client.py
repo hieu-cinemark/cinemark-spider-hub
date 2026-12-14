@@ -31,6 +31,7 @@ from curl_cffi import requests as curl_requests
 
 from social_crawler.clients import proxy_provider
 from social_crawler.clients.redis import RedisCache
+from social_crawler.constants.facebook import FULL_BODY_ONLY_FIELDS
 from social_crawler.core.fingerprint import (
     resolve_profile,
 )
@@ -258,6 +259,12 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
             from social_crawler.spiders.facebook.auth.sdk_fallback import is_http_recipe, session_headers
 
             http_recipe = self.PLATFORM == "facebook" and is_http_recipe(self._cache)
+            # Cờ FACEBOOK_FULL_BODY: body/header giống fetch của Chrome thật (chỉ Facebook + recipe HTTP).
+            from social_crawler.spiders.facebook.auth.sdk_fallback import full_body_enabled, new_session_token
+
+            self._full_body = http_recipe and full_body_enabled()
+            self._full_body_req = 0
+            self._full_body_session = new_session_token() if self._full_body else ""
             # Recipe HTTP không có header bắt từ trình duyệt nên lấy bộ header và Client Hints của chính target (khớp UA đã kiểm
             # tra trong transport_profile). Recipe bắt từ trình duyệt giữ nguyên header đã bắt, không dùng mặc định.
             facebook_options = {"default_headers": http_recipe, "trust_env": False}
@@ -573,14 +580,35 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
         variables = apply_variable_overrides(self._complete_template(template), overrides)
         logger.info("sending_graphql_request", friendly_name=friendly_name, **loggable(overrides))
 
+        from social_crawler.spiders.facebook.auth.sdk_fallback import SOURCE
+
+        full_body = bool(getattr(self, "_full_body", False))
+        if full_body:
+            from social_crawler.spiders.facebook.auth.sdk_fallback import build_full_body
+
+            static_fields = build_full_body(
+                static,
+                self._cache.get("cookies") or {},
+                (self._cache.get("headers") or {}).get("user-agent", ""),
+                self._full_body_session,
+            )
+        elif self.PLATFORM == "facebook" and self._cache.get("recipe_source") == SOURCE:
+            # Cờ tắt: bỏ các trường chỉ dành cho body đầy đủ (phòng recipe đã lưu lúc cờ còn bật).
+            static_fields = {key: value for key, value in static.items() if key not in FULL_BODY_ONLY_FIELDS}
+        else:
+            static_fields = static
         body = {
-            **static,
+            **static_fields,
             "fb_api_caller_class": "RelayModern",
             "fb_api_req_friendly_name": friendly_name,
             "server_timestamps": "true",
             "doc_id": doc_id,
             "variables": json.dumps(variables, separators=(",", ":")),
         }
+        if full_body:
+            # Chrome thật gửi variables trước doc_id; chỉ đổi thứ tự ở nhánh cờ bật để cờ tắt giữ nguyên body cũ.
+            doc_id_value = body.pop("doc_id")
+            body["doc_id"] = doc_id_value
         # __req là bộ đếm TĂNG ĐƠN ĐIỆU theo phiên của trình duyệt (mỗi request gửi đi
         # là tăng), nên bản bootstrap bắt được rồi phát lại y hệt cho hàng trăm request là
         # dấu vân tay replay rõ nhất: cùng một con số lặp lại hàng trăm lần. Tăng dần mỗi
@@ -590,6 +618,10 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
             body = apply_session_counters(body, self._next_req_counter())
 
         headers = self._headers(friendly_name, static.get("lsd", ""))
+        if full_body:
+            from social_crawler.spiders.facebook.auth.sdk_fallback import full_body_headers
+
+            headers.update(full_body_headers(self._profile, self._cache.get("cookies") or {}))
         if extra_headers:
             headers.update(extra_headers)
         resp = self._post_with_retry(
@@ -914,7 +946,13 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
             # Mỗi lần gửi thật đều qua bóp nhịp + đếm hạn mức, kể cả lần thử lại (trước 02/11/2026 chỉ đếm một lần cho cả chuỗi:
             # 429 x4 rồi 200 là 5 POST nhưng 1 lần tính).
             self._throttle()
-            if self.PLATFORM == "facebook":
+            if getattr(self, "_full_body", False):
+                # Bộ đếm __req base36 theo client instance, +1 mỗi request gửi đi; jazoest đã tính từ fb_dtsg lúc dựng body.
+                from social_crawler.spiders.facebook.auth.sdk_fallback import to_base36
+
+                self._full_body_req += 1
+                body = {**body, "__req": to_base36(self._full_body_req)}
+            elif self.PLATFORM == "facebook":
                 body = apply_session_counters(body, self._next_req_counter()) if "__req" in body else body
             try:
                 resp = self._session.post(

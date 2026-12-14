@@ -205,3 +205,45 @@ COOKIE_CONSENT_BUTTON_SELECTORS = (
     'button:has-text("Decline optional cookies")',
     'button:has-text("Từ chối cookie không bắt buộc")',
 )
+
+# Body/header đầy đủ cho request GraphQL qua HTTP recipe (cờ FACEBOOK_FULL_BODY, dựng theo request fetch của Chrome thật).
+# Các trường chỉ có khi cờ bật: extract_tokens vẫn lấy từ HTML, nhưng cờ tắt thì không lưu vào body_static và không gửi đi.
+FULL_BODY_ONLY_FIELDS = ("__hs", "__spin_r", "__spin_b", "__spin_t", "dpr", "__ccg")
+# Thứ tự trường body của Chrome thật (dict giữ thứ tự chèn); trường nào không có nguồn thì bỏ, không bịa.
+# __dyn/__csr/__hsdp/__hblp/__sjsp cố ý không có trong danh sách này.
+FULL_BODY_FIELD_ORDER = (
+    "av",
+    "__aaid",
+    "__user",
+    "__a",
+    "__req",
+    "__hs",
+    "dpr",
+    "__ccg",
+    "__rev",
+    "__s",
+    "__hsi",
+    "__comet_req",
+    "fb_dtsg",
+    "jazoest",
+    "lsd",
+    "__spin_r",
+    "__spin_b",
+    "__spin_t",
+    "__crn",
+)
+# Build Chrome for Testing đang ghim (scripts/open_account_browser.py) cho sec-ch-ua-full-version-list của target
+# chrome152_macos; thứ tự brand giống LOGIN_BROWSER_SEC_CH_UA (brand GREASE rồi Chromium, major.0.0.0 cho brand GREASE).
+FULL_BODY_FULL_VERSION_LIST = {
+    "chrome152_macos": '"Not?A_Brand";v="24.0.0.0", "Chromium";v="152.0.7977.82"',
+}
+# sec-ch-ua-platform-version cho macOS (giá trị ước lượng, chưa đo trên máy thật).
+FULL_BODY_PLATFORM_VERSION_MACOS = '"26.6.2"'
+# Header riêng của fetch GraphQL; "priority" ghi đè giá trị kiểu điều hướng "u=0, i" mặc định của curl_cffi.
+FULL_BODY_FETCH_HEADERS = {
+    "priority": "u=1, i",
+    "sec-ch-ua-model": '""',
+    "x-asbd-id": "359341",
+}
+FULL_BODY_ACCEPT_LANGUAGE_VI = "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7"
+FULL_BODY_ACCEPT_LANGUAGE_EN = "en-US,en;q=0.9"
