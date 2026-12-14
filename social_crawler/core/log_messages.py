@@ -115,6 +115,7 @@ MESSAGES: dict[str, str] = {
     "db_claim_proxy_failed": "DB: lỗi nhận proxy",
     "db_count_accounts_without_pool_failed": "DB: lỗi đếm tài khoản chưa có pool",
     "db_disable_account_failed": "DB: lỗi tắt tài khoản",
+    "db_disable_account_no_match": "DB: không có tài khoản nào khớp để tắt",
     "db_get_account_by_key_failed": "DB: lỗi đọc tài khoản theo khoá",
     "db_get_account_by_row_id_failed": "DB: lỗi đọc tài khoản theo id dòng",
     "db_get_account_pk_failed": "DB: lỗi đọc khoá chính tài khoản",

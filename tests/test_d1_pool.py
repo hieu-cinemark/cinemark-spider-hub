@@ -207,6 +207,30 @@ def test_cookie_check_and_disable_write_events(db):
     assert events == ["session_marked_dead", "account_disabled"]
 
 
+def test_writers_match_account_by_email_when_account_id_is_numeric(db):
+    # Tài khoản Facebook mua sẵn: account_id là id số, còn khoá phiên của spider-hub là email.
+    add_account(db, "61593710137241", email="rluf5k29b6zm@merepost.com")
+    email = "Rluf5k29b6zm@merepost.com"
+
+    assert accounts.disable_account("facebook", email, "checkpoint") is True
+    assert row(db, "platform_accounts", account_id="61593710137241")["enabled"] == 0
+
+    accounts.record_cookie_check("facebook", email, status="dead", note="x")
+    assert row(db, "platform_accounts", account_id="61593710137241")["last_check_status"] == "dead"
+
+    accounts.record_account_outcome("facebook", email, success=False, hard_failure=True, reason="checkpoint")
+    assert row(db, "platform_accounts", account_id="61593710137241")["status"] == "checkpoint"
+
+    accounts.reactivate_account("facebook", email)
+    assert row(db, "platform_accounts", account_id="61593710137241")["enabled"] == 1
+
+
+def test_disable_account_reports_false_when_no_row_matches(db):
+    add_account(db, "acc")
+    assert accounts.disable_account("facebook", "ghost@nowhere.com", "checkpoint") is False
+    assert row(db, "platform_accounts", account_id="acc")["enabled"] == 1
+
+
 def test_tiktok_identity_keeps_existing_email(db):
     add_account(db, "pending", platform="tiktok", email="")
     pk = accounts.get_account_pk("tiktok", "pending")

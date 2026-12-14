@@ -335,8 +335,8 @@ def reactivate_account(platform: str, account_id: str) -> bool | None:
     try:
         rows = d1.query(
             "UPDATE platform_accounts SET enabled = 1, status = 'active', consecutive_failures = 0, cooldown_until = NULL, "
-            "last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND account_id = ? RETURNING id",
-            [d1.iso(), platform, account_id],
+            f"last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+            [d1.iso(), platform, account_id, account_id],
         )
     except D1Error as exc:
         logger.error("db_reactivate_account_failed", platform=platform, account_id=account_id, error=exc)
@@ -370,22 +370,22 @@ def record_account_outcome(
         if success:
             d1.query(
                 "UPDATE platform_accounts SET status = 'active', consecutive_failures = 0, cooldown_until = NULL, "
-                "last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND account_id = ?",
-                [d1.iso(), platform, account_id],
+                f"last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH}",
+                [d1.iso(), platform, account_id, account_id],
             )
         elif hard_failure:
             d1.query(
                 "UPDATE platform_accounts SET status = 'checkpoint', enabled = 0, consecutive_failures = consecutive_failures + 1, "
-                "last_check_note = ?, last_checked_at = ? WHERE platform = ? AND account_id = ?",
-                [note, d1.iso(), platform, account_id],
+                f"last_check_note = ?, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH}",
+                [note, d1.iso(), platform, account_id, account_id],
             )
         else:
             minutes = f"MIN(5 * (1 << MIN(consecutive_failures + 1, {_COOLDOWN_MAX_EXPONENT})), 120)"
             rows = d1.query(
                 "UPDATE platform_accounts SET consecutive_failures = consecutive_failures + 1, "
                 f"cooldown_until = {_SQL_NOW_PLUS.format(minutes=minutes)} "
-                "WHERE platform = ? AND account_id = ? RETURNING consecutive_failures, cooldown_until",
-                [platform, account_id],
+                f"WHERE platform = ? AND {_KEY_MATCH} RETURNING consecutive_failures, cooldown_until",
+                [platform, account_id, account_id],
             )
             return rows[0] if rows else None
     except D1Error as exc:
@@ -403,8 +403,8 @@ def record_cookie_check(platform: str, account_id: str, *, status: str, note: st
     try:
         d1.query(
             "UPDATE platform_accounts SET last_checked_at = ?, last_check_status = ?, last_check_note = ? "
-            "WHERE platform = ? AND account_id = ?",
-            [d1.iso(), status, note, platform, account_id],
+            f"WHERE platform = ? AND {_KEY_MATCH}",
+            [d1.iso(), status, note, platform, account_id, account_id],
         )
     except D1Error as exc:
         logger.error(
@@ -415,12 +415,17 @@ def record_cookie_check(platform: str, account_id: str, *, status: str, note: st
 
 def disable_account(platform: str, account_id: str, reason: str, note: str | None) -> bool:
     try:
-        d1.query(
-            "UPDATE platform_accounts SET enabled = 0, last_check_note = ?, last_checked_at = ? WHERE platform = ? AND account_id = ?",
-            [note, d1.iso(), platform, account_id],
+        rows = d1.query(
+            "UPDATE platform_accounts SET enabled = 0, last_check_note = ?, last_checked_at = ? "
+            f"WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+            [note, d1.iso(), platform, account_id, account_id],
         )
     except D1Error as exc:
         logger.error("db_disable_account_failed", platform=platform, account_id=account_id, reason=reason, error=exc)
+        return False
+    if not rows:
+        # Không có dòng nào khớp (email / account_id lạ): không được báo "đã tắt" khi chưa tắt gì.
+        logger.error("db_disable_account_no_match", platform=platform, account_id=account_id, reason=reason)
         return False
     return True
 
