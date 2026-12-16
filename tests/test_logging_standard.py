@@ -211,3 +211,15 @@ def test_configured_log_events_are_in_catalog():
             ):
                 problems.append(f"{path.relative_to(ROOT)}: {node.value.value!r} thiếu trong core/log_messages.py")
     assert not problems, "\n".join(problems)
+
+
+def test_telegram_does_not_import_logging_pipeline():
+    """Tránh vòng import khi bộ ghi log gửi cảnh báo qua Telegram."""
+    tree = ast.parse((APP / "clients/telegram.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.module != "social_crawler.core.logger"
+            if node.module == "social_crawler.core":
+                assert all(item.name != "logger" for item in node.names)
+        elif isinstance(node, ast.Import):
+            assert all(item.name != "social_crawler.core.logger" for item in node.names)

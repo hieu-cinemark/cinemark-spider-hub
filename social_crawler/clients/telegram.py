@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import httpx
+import structlog
 
-from social_crawler.core.logger import get_logger
 from social_crawler.settings import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 
-logger = get_logger(__name__)
+# Dùng cấu hình structlog của tiến trình và đánh dấu nguồn để tránh gửi lại lỗi Telegram.
+logger = structlog.get_logger(_module=__name__)
 
 TELEGRAM_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 
@@ -16,7 +17,11 @@ def telegram_enabled() -> bool:
 
 
 def send_telegram_message(text: str) -> None:
-    """Gửi cảnh báo ngắn và ghi lỗi để tác vụ cào có thể tiếp tục."""
+    """Gửi cảnh báo ngắn và ghi lỗi để tác vụ cào có thể tiếp tục.
+
+    Args:
+        text: Nội dung cảnh báo. Telegram nhận tối đa 4096 ký tự đầu.
+    """
     if not telegram_enabled():
         return
     try:
