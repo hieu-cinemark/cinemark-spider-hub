@@ -14,7 +14,7 @@ from social_crawler.consumer.jobs.post_metrics import run_post_metrics
 from social_crawler.consumer.jobs.profiles import run_threads_profiles
 from social_crawler.consumer.jobs.public_page import run_public_page
 from social_crawler.consumer.jobs.search import run_spider
-from social_crawler.consumer.jobs.threads_channel import run_threads_channel
+from social_crawler.consumer.jobs.threads_channel import ThreadsChannelExitUnavailable, run_threads_channel
 from social_crawler.consumer.jobs.youtube import run_youtube_channel, run_youtube_comments, run_youtube_search
 from social_crawler.consumer.process import cancel_requested, published_before_stop
 from social_crawler.runtime.task_queue import finish_task, is_platform_draining, start_task
@@ -196,6 +196,9 @@ async def handle_request(request: dict[str, Any]) -> bool:
         finish_task(request, "failed", error=str(exc))
         _mark_done(run_id)
         return False
+    except ThreadsChannelExitUnavailable:
+        # Hết lối ra khả dụng: queues.py sẽ requeue để chạy lại, không đánh dấu Thất bại trên dashboard.
+        raise
     except Exception:
         # Không đánh dấu xong: lỗi bất ngờ / cạn proxy được xếp lại (consumer/loop._requeue_after_proxy_exhaustion) với
         # cùng run_id và phải chạy được lần nữa.
