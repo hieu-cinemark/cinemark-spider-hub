@@ -21,6 +21,7 @@ HOST = socket.gethostname()
 
 
 def record(platform: str, account_key: str | None, event: str, **details: Any) -> None:
+    """Ghi sự kiện vòng đời tài khoản vào kho cấu hình."""
     key = (account_key or "").strip().lower()
     if not key:
         return

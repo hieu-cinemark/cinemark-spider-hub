@@ -17,18 +17,22 @@ KEY = "facebook:run_budget:{account}"
 
 
 def cfg_max_requests() -> int:
+    """Đọc giá trị cấu hình `max_requests`."""
     return int(get_setting("fb_run_max_requests"))
 
 
 def cfg_max_seconds() -> int:
+    """Đọc giá trị cấu hình `max_seconds`."""
     return int(get_setting("fb_run_max_seconds"))
 
 
 def cfg_rest_seconds() -> int:
+    """Đọc giá trị cấu hình `rest_seconds`."""
     return int(get_setting("fb_run_rest_seconds"))
 
 
 def reserve(account: str, cache, check_lease: Callable[[], None], on_resume: Callable[[], None]) -> None:
+    """Ghi nhận một lượt chạy vào ngân sách của tài khoản Facebook."""
     if cfg_max_requests() <= 0 and cfg_max_seconds() <= 0:
         return
     if cfg_rest_seconds() <= 0:

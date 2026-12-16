@@ -29,6 +29,7 @@ async def _partitions() -> int:
 
 
 def main() -> int:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     partitions = asyncio.run(_partitions())
     keys = RedisCache()._client.dbsize()
     print(f"kafka {CRAWL_REQUESTS_TOPIC} partitions={partitions}, redis keys={keys}")

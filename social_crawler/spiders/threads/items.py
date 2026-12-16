@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 @dataclass
 class ThreadsPostItem:
+    """Bài viết Threads đã chuẩn hoá cho pipeline thu thập."""
     query: str
     post_id: str | None = None
     code: str | None = None
@@ -27,6 +28,7 @@ class ThreadsPostItem:
 
 @dataclass
 class ThreadsCommentItem:
+    """Bình luận Threads đã chuẩn hoá cho pipeline thu thập."""
     post_id: str
     reply_id: str | None = None
     parent_reply_id: str | None = None

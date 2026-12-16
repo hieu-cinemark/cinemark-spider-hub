@@ -45,6 +45,7 @@ logger = get_logger(__name__)
 
 @dataclass
 class PublicPage:
+    """Dữ liệu chuẩn hoá của trang Facebook công khai."""
     status: str  # ok | unavailable | login_redirect | no_data | timeout | http_error
     http_status: int
     info: dict[str, Any] = field(default_factory=dict)
@@ -77,6 +78,11 @@ def _first(pattern: str, text: str) -> str | None:
 
 
 def parse_info(html: str) -> dict[str, Any]:
+    """Phân tích `info`.
+
+    Args:
+        html: Mã nguồn HTML của trang.
+    """
     description = html_lib.unescape(_first(r'<meta property="og:description" content="([^"]*)"', html) or "")
     return {
         "name": html_lib.unescape(_first(r'<meta property="og:title" content="([^"]*)"', html) or ""),
@@ -90,6 +96,11 @@ def parse_info(html: str) -> dict[str, Any]:
 
 
 def parse_posts(html: str) -> list[dict[str, Any]]:
+    """Phân tích các bài viết.
+
+    Args:
+        html: Mã nguồn HTML của trang.
+    """
     posts: dict[str, dict[str, Any]] = {}
     for blob in _json_scripts(html):
         for post in extract_response(blob if isinstance(blob, dict) and "data" in blob else {"data": blob})[0]:
@@ -168,7 +179,12 @@ def _feed_doc_id(session, html: str, tokens: dict[str, str], cache=None) -> str 
 
 
 def _feed_page(text: str, page_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Chỉ phân trang timeline mới tính; connection bình luận/ảnh không bao giờ được dừng feed."""
+    """Chỉ phân trang timeline mới tính; connection bình luận/ảnh không bao giờ được dừng feed.
+
+    Args:
+        text: Văn bản đầu vào.
+        page_id: Mã định danh của trang.
+    """
     text = re.sub(r"^\s*for\s*\(\s*;;\s*\)\s*;", "", text)
     data = parse_graphql_response(text)
     if restriction_signal(data):

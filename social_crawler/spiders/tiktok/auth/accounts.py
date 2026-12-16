@@ -36,7 +36,11 @@ def cookie_names(cookie: str | None) -> list[str]:
 
 def is_logged_in_cookie(cookie: str | None) -> bool:
     """Các dòng khách chỉ có ttwid có thể tra được hashtag rồi nhận 200 rỗng ở item_list. Một
-    lần đăng nhập web thật mang sessionid (và thường cả sid_tt)."""
+    lần đăng nhập web thật mang sessionid (và thường cả sid_tt).
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     names = {name.lower() for name in cookie_map(cookie or "")}
     return bool(names & {"sessionid", "sid_tt"})
 

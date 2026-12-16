@@ -17,7 +17,11 @@ class ProfileQueryError(RuntimeError):
 
 
 def extract_profile(response: Any) -> dict[str, Any] | None:
-    """{username, pk, full_name, follower_count, is_verified} hoặc None khi không có người dùng này."""
+    """{username, pk, full_name, follower_count, is_verified} hoặc None khi không có người dùng này.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     data = response.get("data") if isinstance(response, dict) else None
     if not isinstance(data, dict) or "user" not in data:
         errors = response.get("errors") if isinstance(response, dict) else None

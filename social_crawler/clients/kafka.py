@@ -28,6 +28,7 @@ class KafkaPublisher:
     lượt cào không sập nhưng không gửi được gì."""
 
     def __init__(self, bootstrap_servers: str | None = None):
+        """Khởi tạo `KafkaPublisher`."""
         self.bootstrap_servers = bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
         self._producer: AIOKafkaProducer | None = None
         # Đếm số lần gọi publish() bị bỏ âm thầm vì start() không bao giờ có được producer hoạt
@@ -37,6 +38,7 @@ class KafkaPublisher:
         self._dropped_count = 0
 
     async def start(self) -> None:
+        """Khởi động producer Kafka trước khi gửi bản ghi đầu tiên."""
         producer = AIOKafkaProducer(
             bootstrap_servers=self.bootstrap_servers,
             value_serializer=orjson.dumps,
@@ -97,6 +99,7 @@ class KafkaPublisher:
         return self._producer is not None
 
     async def stop(self) -> None:
+        """Đóng producer Kafka của tiến trình."""
         if not self._producer:
             return
         try:

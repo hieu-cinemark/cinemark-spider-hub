@@ -62,6 +62,7 @@ def capture_graphql_requests(page, trigger, timeout_s: float = 25.0) -> list[Req
 
 
 def pick_initial_request(named: list[tuple[Request, str]]) -> Request:
+    """Chọn `initial_request`."""
     if not named:
         raise RuntimeError(
             "Did not capture any GraphQL request while typing the search query. "
@@ -83,7 +84,11 @@ def pick_initial_request(named: list[tuple[Request, str]]) -> Request:
 
 def pick_paginated_request(named: list[tuple[Request, str]]) -> Request | None:
     """Cùng một query phục vụ cả trang đầu lẫn các trang sau (chỉ biến cursor thay đổi) - xem
-    docstring của pick_initial_request."""
+    docstring của pick_initial_request.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     for marker in _RESULTS_QUERY_NAME_MARKERS:
         for request, name in named:
             if marker in name.lower():
@@ -122,6 +127,11 @@ def pick_comments_request(named: list[tuple[Request, str]]) -> Request:
 
 
 def pick_paginated_comments_request(named: list[tuple[Request, str]]) -> Request | None:
+    """Chọn `paginated_comments_request`.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     for request, name in named:
         lname = name.lower()
         if "pagina" in lname and any(marker in lname for marker in _COMMENTS_QUERY_NAME_MARKERS):

@@ -101,6 +101,11 @@ def _min_interval() -> float:
 
 
 def _wait_min_interval(provider_key: str) -> None:
+    """Chờ `min_interval`.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     last = _last_call_at.get(provider_key)
     if last is None:
         return
@@ -117,13 +122,22 @@ def _wait_min_interval(provider_key: str) -> None:
 
 
 def _mark_call(provider_key: str) -> None:
+    """Đánh dấu `call`.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     _last_call_at[provider_key] = time.monotonic()
 
 
 def _cooldown_wait_seconds(message: str) -> int | None:
     """Số giây phải chờ trước lần thử lại duy nhất, parse từ thông báo từ chối "còn NN
     giây" của nhà cung cấp - None nếu trông không giống từ chối vì cooldown (lỗi khác),
-    để chỗ gọi không ngủ vô ích."""
+    để chỗ gọi không ngủ vô ích.
+
+    Args:
+        message: Nội dung thông điệp.
+    """
     match = re.search(r"(\d+)", message)
     if match is None:
         return None
@@ -132,7 +146,11 @@ def _cooldown_wait_seconds(message: str) -> int | None:
 
 def _parse_proxy_string(raw: str) -> dict[str, str | int | None] | None:
     """Chuỗi "host:port:username:password" -> các phần mà cột platform_proxies cần. None
-    nếu dạng không khớp - chỗ gọi log, không raise."""
+    nếu dạng không khớp - chỗ gọi log, không raise.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     match = _PROXY_STRING.match(raw.strip())
     if match is None:
         return None
@@ -171,7 +189,12 @@ def _build_reset_url(provider: ProviderConfig, proxy: dict | None) -> str:
 
 
 def _egress_ip(proxy: dict, timeout: float) -> str | None:
-    """IP đầu ra thật đo qua chính cổng proxy - None nếu không đo được."""
+    """IP đầu ra thật đo qua chính cổng proxy - None nếu không đo được.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        timeout: Thời gian chờ tối đa.
+    """
     host = str(proxy.get("url") or "")
     if not host:
         return None
@@ -279,7 +302,11 @@ def reset_proxy(provider_key: str, provider: ProviderConfig, proxy: dict | None)
 
 
 def _provider_rows(provider_key: str) -> list[dict]:
-    """Các dòng platform_proxies thuộc nguồn `provider_key`."""
+    """Các dòng platform_proxies thuộc nguồn `provider_key`.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     from social_crawler.db.proxies import list_proxies_by_provider
 
     return list_proxies_by_provider(provider_key)
@@ -343,7 +370,11 @@ def _claim_lane_port(url: str, owner: str) -> bool:
 
 def _lane_candidates(rows: list[dict]) -> list[dict]:
     """Tắt lane: mọi dòng, giữ nguyên thứ tự. Bật lane: đúng MỘT port lane này giữ (port hiện tại trước, không có thì
-    port trống đầu tiên), hoặc [] khi mọi port đều thuộc lane khác."""
+    port trống đầu tiên), hoặc [] khi mọi port đều thuộc lane khác.
+
+    Args:
+        rows: Danh sách bản ghi nguồn.
+    """
     owner = _lane_owner()
     if owner is None:
         return rows
@@ -377,7 +408,11 @@ def _lease_rows(provider_key: str, provider: dict) -> list[dict]:
 
 
 def lane_port_count(provider_key: str) -> int | None:
-    """Số cổng lease mà các lane TikTok có thể chia nhau; None khi nguồn chưa cấu hình (job rơi về pool, không bị giới hạn bởi cổng)."""
+    """Số cổng lease mà các lane TikTok có thể chia nhau; None khi nguồn chưa cấu hình (job rơi về pool, không bị giới hạn bởi cổng).
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     provider = get_provider(provider_key)
     if provider is None or not provider["api_url"]:
         return None
@@ -417,7 +452,11 @@ def lane_holds_ports() -> bool:
 
 def clear_stale_lane_ports(instance_id: str) -> int:
     """Lúc khởi động: xoá mọi cổng lane còn sót của chính instance này (tiến trình trước chết giữa job nên chưa nhả). So sánh rồi mới
-    xoá (delete_if_equals) để không xoá nhầm cổng vừa sang tay người khác. Trả về số cổng đã xoá."""
+    xoá (delete_if_equals) để không xoá nhầm cổng vừa sang tay người khác. Trả về số cổng đã xoá.
+
+    Args:
+        instance_id: Mã định danh của `instance`.
+    """
     from social_crawler.clients.redis import RedisCache
 
     cache = RedisCache()
@@ -445,7 +484,11 @@ def lease_proxy(provider_key: str) -> dict[str, str | int | None] | None:
     - Reset lỗi vẫn trả lại cổng (IP cũ) thay vì None: None làm TikTokClient bỏ cả lượt
       (2026-10-13: link reset trả 502 khoảng 3/4 số lần).
     - Nhiều làn TikTok (TIKTOK_MAX_LANES > 1): mỗi làn chỉ dùng cổng của riêng nó (_lane_candidates).
-    None chỉ khi nguồn không có cổng nào dùng được - chỗ gọi tự quyết định có rơi về pool không."""
+    None chỉ khi nguồn không có cổng nào dùng được - chỗ gọi tự quyết định có rơi về pool không.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     provider = get_provider(provider_key)
     if provider is None or not provider["api_url"]:
         return None
@@ -473,7 +516,11 @@ def lease_proxy(provider_key: str) -> dict[str, str | int | None] | None:
 def static_port(provider_key: str) -> dict[str, str | int | None] | None:
     """Cổng cố định của nguồn `provider_key` mà KHÔNG xoay - cho phiên đã đăng nhập (cookie
     thật) cần giữ nguyên IP suốt phiên: xoay IP giữa chừa một phiên đăng nhập là tín hiệu
-    checkpoint. None khi nguồn chưa cấu hình hoặc không có dòng proxy nào."""
+    checkpoint. None khi nguồn chưa cấu hình hoặc không có dòng proxy nào.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     provider = get_provider(provider_key)
     if provider is None:
         return None
@@ -499,7 +546,11 @@ def reset_provider_for_proxy_url(proxy_url: str) -> str | None:
     """Nguồn nào sở hữu cổng đúng bằng `proxy_url` thì đổi IP của nó - cho proxy_health_check
     gọi khi dòng proxy đó ping lỗi, thay vì để nó chết luôn.
 
-    Mọi proxy là proxy xoay (13/11/2026), không còn ghim tài khoản nên luôn được đổi IP."""
+    Mọi proxy là proxy xoay (13/11/2026), không còn ghim tài khoản nên luôn được đổi IP.
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     from social_crawler.db.proxies import provider_key_for_proxy_url
 
     provider_key = provider_key_for_proxy_url(proxy_url)

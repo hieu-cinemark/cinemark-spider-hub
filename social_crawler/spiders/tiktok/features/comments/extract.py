@@ -14,6 +14,12 @@ def _avatar_url(user: dict[str, Any]) -> str | None:
 
 
 def extract_comment(raw: dict[str, Any], *, parent_comment_id: str | None = None) -> dict[str, Any] | None:
+    """Trích xuất bình luận.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+        parent_comment_id: Mã định danh của `parent_comment` (mặc định `None`).
+    """
     cid = raw.get("cid")
     if not cid:
         return None
@@ -37,6 +43,11 @@ def extract_comment(raw: dict[str, Any], *, parent_comment_id: str | None = None
 
 
 def extract_comments(response: dict[str, Any], *, parent_comment_id: str | None = None) -> list[dict[str, Any]]:
-    """Mọi comment (hoặc reply) trong một trang list / list/reply."""
+    """Mọi comment (hoặc reply) trong một trang list / list/reply.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+        parent_comment_id: Mã định danh của `parent_comment` (mặc định `None`).
+    """
     comments = [extract_comment(c, parent_comment_id=parent_comment_id) for c in response.get("comments") or []]
     return [c for c in comments if c is not None]

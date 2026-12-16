@@ -1,95 +1,86 @@
-import base64
-import math
-import secrets
+"""Tính tham số X-Dynosaur ở local (xem signature/README.md).
+
+Đã gộp phần dùng chung sang `common.py` (16/12/2026) - `b64_custom`, `js_utf8`, bộ sinh số ngẫu nhiên và
+công thức chèn khoá nay chỉ có một bản, dùng chung với `gnarly.py`, và `f8` là tham số chỗ gọi truyền vào
+(client gọi `common.fresh_f8()` một lần cho mỗi danh tính và truyền cùng giá trị cho cả hai bộ ký; trước đây
+mỗi module tự cache một `f8` riêng nên hai chữ ký của cùng một request khai hai dấu vân tay thiết bị khác
+nhau). Đường chẩn đoán không truyền `f8` thì rơi về `common.session_value()`.
+
+KHÔNG đổi thuật toán: sai một bit là TikTok trả 200 body rỗng. Hành vi từng byte được khoá bằng
+tests/test_tiktok_signature_golden.py.
+"""
+
+from __future__ import annotations
+
 import struct
 import time
 
+from social_crawler.constants.tiktok import (
+    SIGNER_CANVAS,
+    SIGNER_ENVCODE,
+    SIGNER_SCM_SUB_VERSION,
+    SIGNER_SCM_VERSION,
+    SIGNER_VERSION,
+)
 from social_crawler.spiders.tiktok.signature.cipher import ChachaCipher
+from social_crawler.spiders.tiktok.signature.common import (
+    SignerRandom,
+    b64_custom,
+    calc_insert_pos,
+    js_utf8,
+    session_value,
+)
 
-prng_state = None
-prng_pos = 0
+__all__ = [
+    "b64_custom",
+    "build_payload",
+    "calc_insert_pos",
+    "encode_field",
+    "encrypt_payload",
+    "fnv1a",
+    "gen_key",
+    "get_X_Dynosaur",
+    "get_x_dynosaur",
+    "js_utf8",
+    "session_value",
+]
 
-
-def prng_init():
-    global prng_state, prng_pos
-    ts_ms = int(time.time() * 1000)
-    prng_state = [
-        2517678443,
-        2718276124,
-        3212677781,
-        2633865432,
-        217618912,
-        2931180889,
-        1498001188,
-        2157053261,
-        211147047,
-        185100057,
-        2903579748,
-        3732962506,
-        0xFFFFFFFF & ts_ms,
-        secrets.randbelow(4294967296),
-        secrets.randbelow(4294967296),
-        secrets.randbelow(4294967296),
-    ]
-    prng_pos = 0
+# Một bộ sinh số ngẫu nhiên riêng của bộ ký này (không trộn dòng với gnarly) - xem common.SignerRandom.
+_RNG = SignerRandom()
 
 
-def prng_next_u32():
-    global prng_pos
-    if prng_state is None:
-        prng_init()
-    block = ChachaCipher.block(prng_state, 8)
-    hi = block[prng_pos]
-    lo = (block[prng_pos + 8] & 0xFFFFFFF0) >> 11
-    if prng_pos == 7:
-        prng_state[12] = (prng_state[12] + 1) & 0xFFFFFFFF
-        prng_pos = 0
-    else:
-        prng_pos += 1
-    val = (hi + 4294967296 * lo) / (2**53)
-    return int(val * 4294967296)
+def prng_init() -> None:
+    """Nạp lại bộ sinh số ngẫu nhiên của X-Dynosaur từ đồng hồ hiện tại + 3 từ `secrets`."""
+    _RNG.reset()
 
 
-def gen_key():
-    words = [prng_next_u32() for _ in range(12)]
-    raw = bytearray()
-    for w in words:
-        raw.extend(struct.pack("<I", w))
-    return words, bytes(raw)
+def prng_next_u32() -> int:
+    """Một số 32-bit của bộ sinh số ngẫu nhiên (đơn vị của khoá mã hoá)."""
+    return _RNG.next_u32()
 
 
-def b64_custom(data: bytes) -> str:
-    std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
-    alt = "u09tbS3UvgDEe6r-ZVMXzLpsAohTn7mdINQlW412GqBjfYiyk8JORCF5/xKHwacP="
-    return base64.b64encode(data).decode("latin-1").translate(str.maketrans(std, alt))
-
-
-def js_utf8(text):
-    text = str(text)
-    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
-
-
-_session_value = None
-
-
-def session_value():
-    global _session_value
-    if _session_value is None:
-        rand = secrets.SystemRandom()
-        _session_value = math.floor(
-            abs(((int(time.time() * 1000) + rand.random() + rand.random()) * 1000) % 2147483648)
-        )
-    return _session_value
+def gen_key() -> tuple[list[int], bytes]:
+    """Khoá của một chữ ký: (12 từ 32-bit, 48 byte little-endian). Xem common.SignerRandom.gen_key."""
+    return _RNG.gen_key()
 
 
 def fnv1a(text: str) -> int:
+    """Băm chuỗi theo biến thể FNV mà webmssdk dùng cho X-Dynosaur - KHÔNG phải FNV-1a chuẩn.
+
+    Hai chỗ khác FNV-1a chuẩn: offset basis là 2166136260 (chuẩn: 2166136261) và có thêm một phép nhân 33
+    (mod 2^32) sau mỗi byte. Đây là hành vi đã khoá bằng token vàng - đừng "sửa cho đúng chuẩn", sửa là
+    hỏng chữ ký. Giá trị tương ứng với vài đầu vào cố định được chốt ở tests/test_tiktok_signature_golden.py."""
     h = 2166136260
-    for b in js_utf8(text):
-        h = (((h ^ b) * 16777619) & 0xFFFFFFFF) * 33 & 0xFFFFFFFF
+    for byte in js_utf8(text):
+        h = (((h ^ byte) * 16777619) & 0xFFFFFFFF) * 33 & 0xFFFFFFFF
     return h
 
 
 def encode_field(text, nonce=False) -> bytes:
+    """Mã hoá một giá trị nguyên/chuỗi thành trường nhị phân của payload X-Dynosaur: mỗi ký tự UTF-16 đi
+    qua một phép xor/cộng/xoay riêng, đệm cho đủ 4 byte, 2 byte cuối là độ dài.
+
+    `nonce=True` là biến thể dùng cho trường 0x20 (checksum) - cùng khung nhưng hằng số khác."""
     text = str(text)
     raw = text.encode("utf-16-le", "surrogatepass")
     units = struct.unpack(f"<{len(raw) // 2}H", raw)
@@ -109,17 +100,21 @@ def encode_field(text, nonce=False) -> bytes:
     return bytes(out)
 
 
-def build_payload(query: str, user_agent: str = "", body: str = "", ms_token: str = "", **kwargs) -> bytes:
-    """Dựng payload nhị phân (bytes) của X-Dynosaur từ truy vấn (nếu truyền cả URL thì chỉ lấy phần sau dấu `?`), thời
-    gian, mã môi trường và đường dẫn trang `url`/`referer` (đã bỏ scheme và query). `get_x_dynosaur` mã hoá payload
-    này."""
+def build_payload(query: str, user_agent: str = "", body: str = "", **kwargs) -> bytes:
+    """Dựng payload nhị phân (bytes) của X-Dynosaur từ truy vấn (nếu truyền cả URL thì chỉ lấy phần sau dấu
+    `?`), thời gian, mã môi trường và đường dẫn trang `url`/`referer` (đã bỏ scheme và query).
+    `get_x_dynosaur` mã hoá payload này.
+
+    msToken KHÔNG phải tham số ở đây: nó chỉ vào chữ ký qua chuỗi `query` mà chỗ gọi ghép sẵn trước khi
+    gọi (xem client.TikTokClient._request_once)."""
+
     if query.startswith("http"):
         query = query.split("?", 1)[1] if "?" in query else query
 
     ts = int(kwargs.get("timestamp", time.time()))
     field8 = int(kwargs["f8"]) if "f8" in kwargs else session_value()
-    canvas = kwargs.get("canvas", 2316120563)
-    envcode = kwargs.get("envcode", 65)
+    canvas = kwargs.get("canvas", SIGNER_CANVAS)
+    envcode = kwargs.get("envcode", SIGNER_ENVCODE)
     proof_result = str(kwargs.get("proof_result", "0"))
 
     page_url = kwargs.get("url", kwargs.get("referer", "www.tiktok.com/"))
@@ -130,7 +125,9 @@ def build_payload(query: str, user_agent: str = "", body: str = "", ms_token: st
     field14 = ((envcode << 16) | half) & 0xFFFFFFFF
 
     fixed = bytes((94, 222, 223, 224, 0, 1))
-    pack_hash = lambda v: (v & 0xFFFFFFFF).to_bytes(4, "big")
+
+    def pack_hash(value):
+        return (value & 0xFFFFFFFF).to_bytes(4, "big")
 
     flag = kwargs.get("security_flag", 0)
     flag_32 = kwargs.get("flag_32", kwargs.get("fixed_32", kwargs.get("ixr", 0) + kwargs.get("ifr", 0)))
@@ -150,15 +147,15 @@ def build_payload(query: str, user_agent: str = "", body: str = "", ms_token: st
         (0x27, encode_field(ts)),
         (0x28, encode_field(proof_result)),
         (0x29, encode_field("0")),
-        (0x2A, encode_field(kwargs.get("version", "5.3.2"))),
+        (0x2A, encode_field(kwargs.get("version", SIGNER_VERSION))),
         (0x2B, pack_hash(hash_value("body_hash", body))),
         (0x2C, encode_field(canvas)),
         (0x2D, encode_field("0")),
         (0x2E, pack_hash(hash_value("query_hash", query))),
         (0x2F, encode_field(flag_125)),
         (0x30, pack_hash(hash_value("ua_hash", user_agent))),
-        (0x31, encode_field(kwargs.get("scm_version", "1.0.0.417"))),
-        (0x32, encode_field(kwargs.get("ex_scm_version", kwargs.get("scm_sub_version", "1.0.0.2858")))),
+        (0x31, encode_field(kwargs.get("scm_version", SIGNER_SCM_VERSION))),
+        (0x32, encode_field(kwargs.get("ex_scm_version", kwargs.get("scm_sub_version", SIGNER_SCM_SUB_VERSION)))),
         (0x33, encode_field(kwargs.get("ex_bundle_code", "0"))),
         (0x34, encode_field(field8)),
         (0x35, encode_field(page_url)),
@@ -168,37 +165,49 @@ def build_payload(query: str, user_agent: str = "", body: str = "", ms_token: st
     ]
 
     checksum = 0
-    for _, val in entries:
-        if len(val) > 1:
-            checksum ^= val[1]
+    for _, value in entries:
+        if len(value) > 1:
+            checksum ^= value[1]
     entries[0] = (0x20, encode_field(checksum, nonce=True))
 
     payload = bytearray()
-    for tag, val in entries:
+    for tag, value in entries:
         payload.append(tag)
-        payload.extend(struct.pack(">H", len(val)) if len(val) < 0xFE01 else struct.pack(">I", len(val)))
-        payload.extend(val)
+        payload.extend(struct.pack(">H", len(value)) if len(value) < 0xFE01 else struct.pack(">I", len(value)))
+        payload.extend(value)
 
     return bytes(payload)
 
 
 def encrypt_payload(payload, key_words=None):
+    """Mã hoá payload rồi đóng gói token: `0x4b` + bản mã + 48 byte khoá chèn vào giữa (vị trí suy ra từ tổng
+    các byte), tất cả base64 theo bảng chữ cái riêng của TikTok."""
     if key_words is None:
         key_words, key_bytes = gen_key()
     else:
-        key_words = [int(w) & 0xFFFFFFFF for w in key_words]
+        key_words = [int(word) & 0xFFFFFFFF for word in key_words]
         if len(key_words) < 12:
             key_words.extend([0] * (12 - len(key_words)))
         elif len(key_words) > 12:
             key_words = key_words[:12]
         key_bytes = struct.pack("<12I", *key_words)
     cipher = ChachaCipher(key_words).encrypt(bytes(payload))
-    pos = (sum(key_bytes) + sum(cipher)) % (len(cipher) + 1)
-    return b64_custom(b"\x4b" + cipher[:pos] + key_bytes + cipher[pos:])
+    position = calc_insert_pos(key_bytes, cipher)
+    return b64_custom(b"\x4b" + cipher[:position] + key_bytes + cipher[position:])
 
 
-def get_x_dynosaur(query, user_agent="", body="", ms_token="", **kwargs):
-    return encrypt_payload(build_payload(query, user_agent, body, ms_token, **kwargs), kwargs.get("key_words"))
+def get_x_dynosaur(query, user_agent="", body="", **kwargs):
+    """X-Dynosaur của một request: dựng payload (`build_payload`) rồi mã hoá (`encrypt_payload`).
+
+    `kwargs` cho phép cố định `timestamp`/`f8`/`key_words` khi kiểm thử - đường crawl thật luôn truyền
+    `f8` của danh tính để hai bộ ký của cùng request khai cùng một dấu vân tay thiết bị."""
+    if "ms_token" in kwargs:
+        raise TypeError("get_x_dynosaur() no longer accepts 'ms_token': append msToken to `query` before signing")
+
+    return encrypt_payload(
+        build_payload(query, user_agent, body, **kwargs),
+        kwargs.get("key_words"),
+    )
 
 
 get_X_Dynosaur = get_x_dynosaur
@@ -206,5 +215,8 @@ get_X_Dynosaur = get_x_dynosaur
 
 if __name__ == "__main__":
     query = "aid=1988&app_name=tiktok_web"
-    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/152.0.0.0 Safari/537.36"
+    )
     print(get_x_dynosaur(query, ua))

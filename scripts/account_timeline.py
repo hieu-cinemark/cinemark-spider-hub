@@ -26,6 +26,11 @@ def account_keys(platform: str, key: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Chạy điểm vào của công cụ dòng lệnh.
+
+    Args:
+        argv: Danh sách đối số dòng lệnh (mặc định `None`).
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("account")
     parser.add_argument("--platform", default="facebook")

@@ -246,6 +246,7 @@ def _iter_jobs(
     limit: int | None,
     respect_quota: bool,
 ) -> list[tuple[str, dict[str, str]]]:
+    """Duyệt các tác vụ."""
     jobs: list[tuple[str, dict[str, str]]] = []
     skipped_quota = 0
     needle = account_filter.strip().lower() if account_filter else None

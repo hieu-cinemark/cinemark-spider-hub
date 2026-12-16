@@ -76,6 +76,7 @@ class FacebookCommentsSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `FacebookCommentsSpider`."""
         super().__init__(*args, **kwargs)
         self.post_id = post_id
         # -1 = trang CommentsListComponentsPaginationQuery dày nhất của Comet (mặc định của trình

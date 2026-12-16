@@ -74,6 +74,11 @@ _current_lane: contextvars.ContextVar[int | None] = contextvars.ContextVar("face
 
 
 def set_current_lane(lane: int | None) -> None:
+    """Đặt `current_lane`.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+    """
     _current_lane.set(lane)
 
 
@@ -87,6 +92,11 @@ _worker_lane: contextvars.ContextVar[int | None] = contextvars.ContextVar("worke
 
 
 def set_worker_lane(lane: int | None) -> None:
+    """Đặt `worker_lane`.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+    """
     _worker_lane.set(lane)
 
 
@@ -156,12 +166,23 @@ def _ready_accounts(cache: RedisCache, share: str | None = None, *, ignore_hour_
 
 def only_hour_capped(cache: RedisCache | None = None) -> bool:
     """Không tài khoản nào làm việc được lúc này CHỈ vì trần request của giờ - làn nên tạm dừng tới giờ sau thay vì bỏ
-    qua job (hết tổng hạn mức / đang nuôi / chết thì không phải lý do để chờ)."""
+    qua job (hết tổng hạn mức / đang nuôi / chết thì không phải lý do để chờ).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     cache = cache or RedisCache()
     return not _ready_accounts(cache) and bool(_ready_accounts(cache, ignore_hour_cap=True))
 
 
 def release(lane: int, account: str | None = None, cache: RedisCache | None = None) -> None:
+    """Giải phóng vị trí xử lý đang giữ cho một luồng tác vụ.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     cache = cache or RedisCache()
     account = account or cache.get(_lane_key(lane))
     cache.delete(_lane_key(lane))
@@ -173,7 +194,12 @@ def release(lane: int, account: str | None = None, cache: RedisCache | None = No
 
 def release_account(account: str, cache: RedisCache | None = None) -> None:
     """Nhả tài khoản khỏi làn của instance này đang giữ nó (vd. phiên bị từ chối) - làn đó lấy tài khoản khác ở lần hỏi
-    sau. Tài khoản do instance khác giữ thì không đụng tới."""
+    sau. Tài khoản do instance khác giữ thì không đụng tới.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     cache = cache or RedisCache()
     lane = _lane_of_lock(cache.get(_LOCK_KEY.format(account=account)))
     if lane is not None:
@@ -217,13 +243,18 @@ def lane_account(lane: int, cache: RedisCache | None = None, share: str | None =
             telegram=True,
             lane=lane,
             ready=len(ready),
-            hint="every facebook account is warming up, resting, over its request share or dead - crawl jobs are skipped",
+            hint="Mọi tài khoản Facebook đều đang làm ấm, nghỉ, vượt hạn mức hoặc đã chết - tạm bỏ qua lượt cào.",
         )
     return None
 
 
 def other_lane_has_account(lane: int, cache: RedisCache | None = None) -> bool:
-    """Có làn khác của instance này đang giữ tài khoản không."""
+    """Có làn khác của instance này đang giữ tài khoản không.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     cache = cache or RedisCache()
     for other in range(LANES):
         held = cache.get(_lane_key(other)) if other != lane else None

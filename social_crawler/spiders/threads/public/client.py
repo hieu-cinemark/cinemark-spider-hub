@@ -154,6 +154,11 @@ class ThreadsPublicClient:
     """Một phiên khách: proxy tuỳ chọn (dạng http://user:pass@host:port), token ngẫu nhiên riêng."""
 
     def __init__(self, proxy: str | None = None) -> None:
+        """Khởi tạo `ThreadsPublicClient`.
+
+        Args:
+            proxy: Địa chỉ proxy dùng cho kết nối (mặc định `None`).
+        """
         self.session = cffi_requests.Session(impersonate="chrome")
         if proxy:
             self.session.proxies = {"http": proxy, "https": proxy}
@@ -220,7 +225,12 @@ class ThreadsPublicClient:
         return user if isinstance(user, dict) and (user.get("pk") or user.get("id")) else None
 
     def profile_threads_page(self, user_id: str, cursor: str | None = None) -> tuple[dict[str, Any], str | None]:
-        """Một trang tab Threads: (data thô để extract_response đọc, con trỏ trang sau hoặc None khi hết)."""
+        """Một trang tab Threads: (data thô để extract_response đọc, con trỏ trang sau hoặc None khi hết).
+
+        Args:
+            user_id: Mã định danh người dùng.
+            cursor: Con trỏ để tiếp tục từ lần đọc trước (mặc định `None`).
+        """
         data = self.graphql(
             "BarcelonaProfileThreadsTabRefetchableDirectQuery",
             userID=str(user_id),

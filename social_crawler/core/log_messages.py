@@ -200,6 +200,7 @@ MESSAGES: dict[str, str] = {
     "graphql_schema_error": "Facebook từ chối biến của truy vấn GraphQL",
     "graphql_session_ready": "Phiên GraphQL đã sẵn sàng",
     "graphql_stream_chunk_unparseable": "Không đọc được một đoạn luồng GraphQL",
+    "hashtag_no_new_videos": "Hashtag: không còn video mới, dừng thay vì đổi danh tính",
     "hashtag_not_found": "Không tìm thấy hashtag",
     "health_check_failed": "Kiểm tra sức khoẻ thất bại",
     "health_check_ok": "Kiểm tra sức khoẻ: ổn",
@@ -221,7 +222,6 @@ MESSAGES: dict[str, str] = {
     "keyword_stopped_off_topic": "Dừng từ khoá vì kết quả lạc đề",
     "leftover_running_job_cleared": "Đã dọn job còn sót ở trạng thái đang chạy",
     "loaded_token_cache": "Đã nạp token từ cache",
-    "missing_keyword": "Thiếu từ khoá",
     "missing_post_id": "Thiếu id bài",
     "missing_username": "Thiếu tên người dùng",
     "missing_video_id_or_url": "Thiếu id hoặc URL video",
@@ -439,6 +439,8 @@ MESSAGES: dict[str, str] = {
     "tiktok_cookies_after_refresh": "TikTok: cookie sau khi làm mới",
     "tiktok_empty_response": "TikTok: phản hồi rỗng",
     "tiktok_first_signed_call_empty_retrying": "TikTok: lần gọi ký đầu tiên rỗng, thử lại",
+    "tiktok_guest_fallback_disabled": "TikTok: tắt chuyển sang khách, tài khoản lỗi là dừng luôn",
+    "tiktok_guest_fallback_started": "TikTok: tài khoản không ra dữ liệu, chuyển sang danh tính khách",
     "tiktok_identity_not_seen_in_browser": "TikTok: không thấy danh tính trong trình duyệt",
     "tiktok_job_busy_requeued": "TikTok: từ khoá / bài / kênh đang chạy ở làn khác, xếp lại cuối hàng",
     "tiktok_kept_existing_identity": "TikTok: giữ danh tính cũ",
@@ -461,14 +463,10 @@ MESSAGES: dict[str, str] = {
     "tiktok_request_rejected": "TikTok: bỏ request sai định dạng trong hàng đợi",
     "tiktok_requests_recovered": "TikTok: đã khôi phục các job dở trong hàng đợi",
     "tiktok_returned_error_status": "TikTok trả mã lỗi",
-    "tiktok_search_page_one_empty": "TikTok: trang đầu của tìm kiếm rỗng",
-    "tiktok_search_paused": "TikTok: tìm từ khoá tạm nghỉ",
-    "tiktok_search_paused_empty_body": "TikTok: tìm từ khoá tạm nghỉ vì body rỗng",
-    "tiktok_search_paused_zero_results": "TikTok: tìm từ khoá tạm nghỉ vì không có kết quả",
     "tiktok_session_ready": "TikTok: phiên đã sẵn sàng",
+    "tiktok_signed_as_guest_only": "TikTok: bộ ký local chỉ ký được request khách, khai user_is_login=false",
     "tiktok_skipped_cooling_pinned_accounts": "TikTok: bỏ qua tài khoản ghim đang nghỉ",
     "tiktok_variant_failed": "TikTok: một biến thể từ khoá thất bại",
-    "tiktok_variant_paused": "TikTok: một biến thể từ khoá tạm nghỉ",
     "tiktok_variants_finished": "TikTok: xong các biến thể từ khoá",
     "tiktok_warm_empty": "TikTok: khởi động phiên trả rỗng",
     "tiktok_warm_no_challenge": "TikTok: khởi động phiên không thấy challenge",
@@ -520,5 +518,9 @@ MESSAGES: dict[str, str] = {
 
 
 def describe(event: str) -> str:
-    """Câu tiếng Việt của một sự kiện; chưa có trong danh mục thì giữ mã (test bắt thiếu trước khi tới đây)."""
+    """Câu tiếng Việt của một sự kiện; chưa có trong danh mục thì giữ mã (test bắt thiếu trước khi tới đây).
+
+    Args:
+        event: Sự kiện cần xử lý.
+    """
     return MESSAGES.get(event, event)

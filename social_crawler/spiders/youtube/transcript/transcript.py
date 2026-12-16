@@ -35,6 +35,15 @@ def _pick(transcript_list: Any) -> Any:
 
 
 def _fetch_sync(video_id: str, proxy_url: str | None) -> dict[str, Any] | None:
+    """Lấy `sync`.
+
+    Args:
+        video_id: Mã định danh video.
+        proxy_url: URL của proxy dùng cho kết nối.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     from youtube_transcript_api import YouTubeTranscriptApi
     from youtube_transcript_api._errors import (
         NoTranscriptFound,
@@ -70,5 +79,10 @@ def _fetch_sync(video_id: str, proxy_url: str | None) -> dict[str, Any] | None:
 
 
 async def get_transcript(video_id: str, proxy: str | None = None) -> dict[str, Any] | None:
-    """{language, generated, text (tối đa MAX_CHARS), char_count (độ dài đầy đủ)} hoặc None khi video không có phụ đề."""
+    """{language, generated, text (tối đa MAX_CHARS), char_count (độ dài đầy đủ)} hoặc None khi video không có phụ đề.
+
+    Args:
+        video_id: Mã định danh video.
+        proxy: Địa chỉ proxy dùng cho kết nối (mặc định `None`).
+    """
     return await asyncio.to_thread(_fetch_sync, video_id, proxy)

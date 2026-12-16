@@ -36,22 +36,31 @@ _consecutive_failures = 0
 _open_until = 0.0
 _sleep = time.sleep
 
+
 class D1Error(RuntimeError):
     """D1 không trả lời được hoặc từ chối câu SQL."""
 
+
 def _http() -> httpx.Client:
+    """Lấy client HTTP dùng chung và khởi tạo lại nếu kết nối đã đóng."""
     global _client
     if _client is None or _client.is_closed:
         _client = httpx.Client(timeout=_TIMEOUT, limits=httpx.Limits(max_connections=4, max_keepalive_connections=2))
     return _client
 
+
 def _breaker_guard() -> None:
     """Báo lỗi ngay khi mạch đang mở (D1 vừa lỗi liên tiếp)."""
     if time.monotonic() < _open_until:
-        raise D1Error("D1 is temporarily unavailable (circuit open after repeated failures)")
+        raise D1Error("Tạm ngừng gọi D1 sau nhiều lần thất bại")
+
 
 def _note_transport(ok: bool) -> None:
-    """Ghi nhận một lần gọi thành công/thất bại ở tầng hạ tầng (mạng, 5xx, 429); lỗi SQL hay 4xx khác không tính."""
+    """Cập nhật bộ đếm lỗi hạ tầng và mở mạch khi đạt ngưỡng.
+
+    Args:
+        ok: `True` để đặt lại bộ đếm sau lần gọi thành công. `False` khi gặp lỗi mạng, 5xx hoặc 429.
+    """
     global _consecutive_failures, _open_until
     with _breaker_lock:
         if ok:
@@ -62,6 +71,7 @@ def _note_transport(ok: bool) -> None:
             _open_until = time.monotonic() + _BREAKER_OPEN_SECONDS
             _consecutive_failures = 0
 
+
 def reset_breaker() -> None:
     """Đóng mạch và xoá bộ đếm (dùng trong test hoặc sau khi sửa cấu hình)."""
     global _consecutive_failures, _open_until
@@ -69,17 +79,29 @@ def reset_breaker() -> None:
         _consecutive_failures = 0
         _open_until = 0.0
 
+
 def query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
     """Chạy một câu SQL trên cinemark-config-db, trả các dòng (list rỗng khi không có).
 
     Câu đọc được thử lại khi mạng/5xx/429; câu ghi chỉ thử lại khi chưa chắc chắn được thực thi (xem _RETRY_DELAYS). Lỗi hạ tầng liên
-    tiếp làm mở ngắt mạch."""
+    tiếp làm mở ngắt mạch.
+
+    Args:
+        sql: Câu lệnh SQL cần thực thi.
+        params: Giá trị gắn với các placeholder của câu SQL, nếu có.
+
+    Returns:
+        Các bản ghi kết quả hoặc danh sách rỗng nếu D1 không trả bản ghi.
+
+    Raises:
+        D1Error: Khi cấu hình còn thiếu, D1 từ chối câu lệnh hoặc kết nối thất bại.
+    """
     try:
         account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
         token = os.environ["CLOUDFLARE_API_TOKEN"]
         database = os.environ["CLOUDFLARE_D1_CONFIG_DATABASE_ID"]
     except KeyError as exc:
-        raise D1Error(f"Missing environment variable {exc.args[0]}") from None
+        raise D1Error(f"Thiếu biến môi trường {exc.args[0]}") from None
     is_read = sql.lstrip().upper().startswith(_READ_PREFIXES)
     last_attempt = len(_RETRY_DELAYS)
     for attempt in range(last_attempt + 1):
@@ -110,18 +132,24 @@ def query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
         raise D1Error(f"HTTP {resp.status_code}: {resp.text[:200]}")
     data = resp.json()
     if not data.get("success"):
-        raise D1Error(f"D1 rejected the SQL statement: {str(data.get('errors'))[:200]}")
+        raise D1Error(f"D1 từ chối câu lệnh SQL: {str(data.get('errors'))[:200]}")
     results = data.get("result") or []
     return results[0].get("results", []) if results else []
 
+
 def json_value(raw: Any) -> Any:
-    """Cột JSON lưu dạng TEXT trong D1 -> dict/list (đã là dict thì giữ nguyên, chuỗi hỏng thì None)."""
+    """Cột JSON lưu dạng TEXT trong D1 -> dict/list (đã là dict thì giữ nguyên, chuỗi hỏng thì None).
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     if isinstance(raw, str):
         try:
             return json.loads(raw)
         except ValueError:
             return None
     return raw
+
 
 def iso(value: datetime | str | None = None) -> str:
     """Thời gian dạng chuỗi ISO-8601 UTC độ rộng cố định (microsecond, +00:00) - định dạng cột thời gian trong D1, so sánh chuỗi
@@ -134,6 +162,7 @@ def iso(value: datetime | str | None = None) -> str:
         value = value.replace(tzinfo=UTC)
     return value.astimezone(UTC).isoformat(timespec="microseconds")
 
+
 # Bộ chuyển đổi kiểu connect() cho script vận hành
 # Script trong scripts/ viết SQL đơn giản theo kiểu Postgres (`%s`, `= true`, conn.execute(...).fetchone()). Code chạy thật của crawler
 # KHÔNG đi qua đây (nó dùng db/d1_pool.py với SQL SQLite viết riêng) - chỉ script dùng, để khỏi viết lại từng câu.
@@ -141,16 +170,24 @@ _BOOL = re.compile(r"(?<![\w'\"])(true|false)(?![\w'\"])", re.IGNORECASE)
 
 _ANY = re.compile(r"=\s*ANY\(\s*%s\s*\)", re.IGNORECASE)
 
+
 def _to_sqlite(sql: str) -> str:
     # `col = ANY(%s)` (tham số là danh sách) -> IN (SELECT value FROM json_each(?)); danh sách được mã hoá JSON ở _Connection.execute.
     sql = _ANY.sub("IN (SELECT value FROM json_each(%s))", sql)
     return _BOOL.sub(lambda m: "1" if m.group(1).lower() == "true" else "0", sql.replace("%s", "?"))
 
+
 def _param(value: Any) -> Any:
     return json.dumps(list(value)) if isinstance(value, (list, tuple, set)) else value
 
+
 class _Rows:
     def __init__(self, rows: list[dict[str, Any]]) -> None:
+        """Khởi tạo `_Rows`.
+
+        Args:
+            rows: Danh sách bản ghi nguồn.
+        """
         self._rows = rows
         self.rowcount = len(rows)
 
@@ -159,6 +196,7 @@ class _Rows:
 
     def fetchall(self) -> list[dict[str, Any]]:
         return list(self._rows)
+
 
 class _Connection:
     def __enter__(self) -> Self:
@@ -170,6 +208,7 @@ class _Connection:
     @staticmethod
     def execute(sql: str, params: tuple[Any, ...] | list[Any] = ()) -> _Rows:
         return _Rows(query(_to_sqlite(sql), [_param(value) for value in params]))
+
 
 def connect() -> _Connection:
     return _Connection()

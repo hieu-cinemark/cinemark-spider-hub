@@ -65,6 +65,11 @@ def _priority_queue(platform: str) -> JobQueue:
 
 
 def recover_priority_queue(platform: str) -> None:
+    """Khôi phục `priority_queue`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     moved = _priority_queue(platform).recover(RedisCache())
     if moved:
         logger.warning("priority_requests_recovered", platform=platform, count=moved)
@@ -72,7 +77,11 @@ def recover_priority_queue(platform: str) -> None:
 
 async def drain_priority_queue(platform: str) -> None:
     """Xả làn ưu tiên của nền tảng. Job lỗi cạn proxy được xếp lại cuối hàng (như đường Kafka, tối đa
-    exhausted_max_requeues lần) rồi nghỉ - cả 3 nền tảng chạy cùng lúc dễ cạn proxy, trước đây job đó bị bỏ luôn."""
+    exhausted_max_requeues lần) rồi nghỉ - cả 3 nền tảng chạy cùng lúc dễ cạn proxy, trước đây job đó bị bỏ luôn.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     cache = RedisCache()
     queue = _priority_queue(platform)
     while not is_platform_draining(platform):
@@ -126,13 +135,22 @@ def _idle_queue(platform: str) -> JobQueue:
 
 
 def recover_idle_queue(platform: str) -> None:
+    """Khôi phục `idle_queue`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     moved = _idle_queue(platform).recover(RedisCache())
     if moved:
         logger.warning("idle_requests_recovered", platform=platform, count=moved)
 
 
 async def run_one_idle_job(platform: str) -> bool:
-    """Chạy một job của hàng đợi rảnh (nếu có). True khi đã lấy ra một job (kể cả job bị bỏ / lỗi)."""
+    """Chạy một job của hàng đợi rảnh (nếu có). True khi đã lấy ra một job (kể cả job bị bỏ / lỗi).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     if is_platform_draining(platform):
         return False
     cache = RedisCache()
@@ -162,6 +180,7 @@ PUBLIC_PAGES_POLL_SECONDS = 15
 
 
 def recover_public_pages_queue() -> None:
+    """Khôi phục `public_pages_queue`."""
     cache = RedisCache()
     for proxy in public_page_job.list_public_page_proxies():
         cache.delete(public_page_job.RUNNING_KEY_TMPL.format(proxy_id=proxy["id"]))
@@ -172,7 +191,11 @@ def recover_public_pages_queue() -> None:
 
 async def _run_one_public_page(cache: RedisCache) -> bool:
     """Một vòng của worker. False khi không có việc để làm ngay. Hết proxy thì để job nằm yên trong hàng đợi, không lấy ra rồi
-    bỏ: page đó đã được tính là vừa xếp nên sẽ phải chờ tới lượt sau."""
+    bỏ: page đó đã được tính là vừa xếp nên sẽ phải chờ tới lượt sau.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+    """
     if is_platform_draining("facebook") or await asyncio.to_thread(facebook_search_waiting):
         return False
     if await asyncio.to_thread(public_page_job._pick_proxy, cache) is None:
@@ -199,6 +222,11 @@ async def _run_one_public_page(cache: RedisCache) -> bool:
 
 
 async def run_public_pages_worker(slot: int) -> None:
+    """Chạy `public_pages_worker`.
+
+    Args:
+        slot: Vị trí của tác vụ trong nhóm worker.
+    """
     cache = RedisCache()
     logger.info("public_pages_worker_started", slot=slot)
     while True:
@@ -221,12 +249,19 @@ PUBLIC_COMMENTS_QUEUE = JobQueue(PUBLIC_COMMENTS_QUEUE_KEY)
 
 
 def recover_public_comments_queue() -> None:
+    """Khôi phục `public_comments_queue`."""
     moved = PUBLIC_COMMENTS_QUEUE.recover(RedisCache())
     if moved:
         logger.warning("public_comments_requests_recovered", count=moved)
 
 
 async def _run_one_public_comments(cache: RedisCache, slot: int) -> bool:
+    """Chạy `one_public_comments`.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        slot: Vị trí của tác vụ trong nhóm worker.
+    """
     proxy_ids = await asyncio.to_thread(public_comment_proxy_ids)
     if slot >= len(proxy_ids):
         return False
@@ -248,6 +283,11 @@ async def _run_one_public_comments(cache: RedisCache, slot: int) -> bool:
 
 
 async def run_public_comments_worker(slot: int) -> None:
+    """Chạy `public_comments_worker`.
+
+    Args:
+        slot: Vị trí của tác vụ trong nhóm worker.
+    """
     cache = RedisCache()
     logger.info("public_comments_worker_started", slot=slot)
     while True:
@@ -263,6 +303,7 @@ async def run_public_comments_worker(slot: int) -> None:
 # Kênh Threads không đăng nhập (13/11/2026): như page Facebook không đăng nhập - không tài khoản, job dài, nên worker riêng chạy
 # cùng vòng Threads. cinemark-api nạp hàng đợi khi nó vơi.
 def recover_threads_channel_queue() -> None:
+    """Khôi phục `threads_channel_queue`."""
     cache = RedisCache()
     for slot in range(threads_channel_job.MAX_WORKERS):
         cache.delete(threads_channel_job.RUNNING_KEY_TMPL.format(slot=slot))
@@ -272,6 +313,12 @@ def recover_threads_channel_queue() -> None:
 
 
 async def _run_one_threads_channel(cache: RedisCache, slot: int) -> bool:
+    """Chạy `one_threads_channel`.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        slot: Vị trí của tác vụ trong nhóm worker.
+    """
     if is_platform_draining("threads"):
         return False
     if await asyncio.to_thread(threads_channel_job.pick_exit, cache) is None:
@@ -294,6 +341,11 @@ async def _run_one_threads_channel(cache: RedisCache, slot: int) -> bool:
 
 
 async def run_threads_channel_worker(slot: int) -> None:
+    """Chạy `threads_channel_worker`.
+
+    Args:
+        slot: Vị trí của tác vụ trong nhóm worker.
+    """
     cache = RedisCache()
     logger.info("threads_channel_worker_started", slot=slot)
     while True:
@@ -333,6 +385,12 @@ def recover_youtube_queue() -> None:
 
 
 async def _run_one_youtube_job(cache: RedisCache, lane: int) -> bool:
+    """Chạy `one_youtube_job`.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        lane: Luồng xử lý được chọn.
+    """
     if is_platform_draining("youtube"):
         return False
     queue = youtube_job.SEARCH_QUEUE
@@ -375,6 +433,11 @@ async def _run_one_youtube_job(cache: RedisCache, lane: int) -> bool:
 
 
 async def run_youtube_lane(lane: int) -> None:
+    """Chạy `youtube_lane`.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+    """
     lanes.set_worker_lane(lane)
     cache = RedisCache()
     # Khoá "job đang chạy" của làn (crawl_job:youtube:lane<N>, cả làn 0) còn sót từ tiến trình trước: dashboard hiện mãi "Đang thu thập".
@@ -409,7 +472,11 @@ TIKTOK_BUSY_REQUEUE_SECONDS = 1.0
 
 def tiktok_job_identity(request: dict) -> str | None:
     """Định danh để khoá độc quyền: bình luận theo bài, video kênh theo kênh, còn lại (tìm kiếm / hashtag) theo keyword_id (không có
-    thì theo chuỗi từ khoá). None = không đủ thông tin, không khoá."""
+    thì theo chuỗi từ khoá). None = không đủ thông tin, không khoá.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     kind = request.get("type") or "search"
     if kind == "comments":
         value = request.get("post_id") or request.get("video_id")
@@ -447,7 +514,13 @@ async def _requeue_tiktok_after_exhaustion(cache: RedisCache, raw: str, request:
     """Job TikTok cạn proxy / không có cổng lease (exit 75): xếp lại CUỐI hàng đợi Redis với bộ đếm "_proxy_exhausted_retries"
     tăng thêm, như đường Kafka của các nền tảng khác (loop._requeue_after_proxy_exhaustion); chạm trần exhausted_max_requeues thì
     bỏ cuộc và báo Telegram. Gỡ khỏi danh sách đang chạy và đẩy bản mới là MỘT script Lua nguyên tử nên crash giữa chừng không mất job.
-    True khi đã xếp lại (mục gốc đã được gỡ - chỗ gọi không cần ack nữa)."""
+    True khi đã xếp lại (mục gốc đã được gỡ - chỗ gọi không cần ack nữa).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        raw: Giá trị thô từ nguồn dữ liệu.
+        request: Yêu cầu cần xử lý.
+    """
     retries = int(request.get("_proxy_exhausted_retries", 0))
     proxy_settings = await asyncio.to_thread(get_proxy_settings)
     if retries >= int(proxy_settings["exhausted_max_requeues"]):
@@ -479,7 +552,12 @@ async def _release_tiktok_job(cache: RedisCache, lock_key: str | None, lock_owne
 async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
     """Một vòng của worker TikTok. Trả về "idle" (không có chỗ hoặc hàng đợi rỗng), "done" (đã chạy / bỏ qua xong),
     "skipped" (bị Dừng / drain bỏ qua), "busy" (cùng từ khoá / bài / kênh đang chạy ở worker khác, đã xếp lại cuối hàng) hoặc
-    "exhausted" (cạn proxy, đã xử lý xếp lại - chỗ gọi nghỉ theo backoff)."""
+    "exhausted" (cạn proxy, đã xử lý xếp lại - chỗ gọi nghỉ theo backoff).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        lane: Luồng xử lý được chọn.
+    """
     if not await tiktok_slots.try_hold_slot():
         return "idle"
     try:
@@ -537,7 +615,11 @@ async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
 
 async def run_tiktok_lane(lane: int) -> None:
     """Worker TikTok số `lane` (từ 1): lặp lấy job từ hàng đợi Redis (khi bộ giới hạn còn chỗ), chạy, nghỉ giữa hai job; cạn proxy thì
-    xếp lại job và nghỉ theo backoff tăng dần. Đặt worker_lane để cổng proxy và khoá "job đang chạy" của job gắn đúng làn này."""
+    xếp lại job và nghỉ theo backoff tăng dần. Đặt worker_lane để cổng proxy và khoá "job đang chạy" của job gắn đúng làn này.
+
+    Args:
+        lane: Luồng xử lý được chọn.
+    """
     lanes.set_worker_lane(lane)
     cache = RedisCache()
     # Khoá "job đang chạy" của làn còn sót từ tiến trình trước (dashboard hiện mãi "Đang thu thập" nếu không xoá).

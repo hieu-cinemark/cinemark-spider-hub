@@ -51,6 +51,10 @@ def normalize_cached_fingerprint(cache: dict[str, Any], account_key: str | None 
 
     Cookie/session không đụng vào: chúng không phụ thuộc vào phiên bản trình duyệt, và
     Facebook gắn chúng với dấu vân tịp đã tạo ra chúng - đổi cookie là đổi cả phiên.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account_key: Khoá nhận diện tài khoản (mặc định `None`).
     """
     headers = dict(cache.get("headers") or {})
     ua = headers.get("user-agent")
@@ -156,7 +160,11 @@ def find_page_info(node: Any) -> dict[str, Any] | None:
     `has_next_page` lẫn `end_cursor`). Kết quả lồng sâu vài tầng và đường dẫn đó không chắc
     giữ ổn định qua các lần deploy, nên hàm này duyệt cả cây thay vì gán cứng. Dùng chung cho
     Facebook và Threads (đều dựa trên Relay/Comet) - đã xác nhận dạng giống hệt nhau trên cả
-    hai."""
+    hai.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     for match in _iter_matching(node, lambda n: "has_next_page" in n and "end_cursor" in n):
         return match
     return None

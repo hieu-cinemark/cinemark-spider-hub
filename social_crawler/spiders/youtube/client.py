@@ -30,6 +30,13 @@ _client_version_cache: dict = {"value": "", "expires": 0.0}
 
 
 def _get_pooled_client(proxy: str | None, headers: dict | None, timeout: int) -> httpx.AsyncClient:
+    """Lấy `pooled_client`.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        headers: Các header của yêu cầu HTTP.
+        timeout: Thời gian chờ tối đa.
+    """
     key = proxy or ""
     if key not in _client_pool or _client_pool[key].is_closed:
         limits = httpx.Limits(
@@ -46,6 +53,7 @@ def _get_pooled_client(proxy: str | None, headers: dict | None, timeout: int) ->
 
 
 async def get_youtube_api_key(proxy: str | None = None, force: bool = False) -> str:
+    """Lấy khoá `youtube_api`."""
     now = time.monotonic()
     if not force and now < _api_key_cache["expires"]:
         return _api_key_cache["value"]
@@ -63,6 +71,7 @@ async def get_youtube_api_key(proxy: str | None = None, force: bool = False) -> 
 
 
 def get_youtube_api_url(endpoint: str, api_key: str) -> str:
+    """Lấy địa chỉ URL `youtube_api`."""
     return (
         f"{YOUTUBE_API_BASE}/{endpoint}?key={api_key}"
         if api_key
@@ -159,6 +168,7 @@ def get_context(original_url: str | None = None, user_agent: str | None = None) 
 
 
 async def resolve_channel_id_from_handle(handle: str) -> str:
+    """Xác định `channel_id_from_handle`."""
     async with create_httpx_client() as client:
         url = f"{YOUTUBE_BASE_URL}/@{handle}"
         resp = await client.get(url)
@@ -173,6 +183,11 @@ async def resolve_channel_id_from_handle(handle: str) -> str:
 
 
 def get_httpx_proxies(proxy: str | None = None):
+    """Lấy `httpx_proxies`.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối (mặc định `None`).
+    """
     return proxy or None
 
 
@@ -182,6 +197,11 @@ class _PooledClientContext:
     __slots__ = ("_client",)
 
     def __init__(self, client: httpx.AsyncClient) -> None:
+        """Khởi tạo `_PooledClientContext`.
+
+        Args:
+            client: Client thực hiện yêu cầu.
+        """
         self._client = client
 
     async def __aenter__(self) -> httpx.AsyncClient:
@@ -192,6 +212,13 @@ class _PooledClientContext:
 
 
 def create_httpx_client(proxy: str | None = None, headers: dict | None = None, timeout: int = DEFAULT_TIMEOUT):
+    """Tạo `httpx_client`.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối (mặc định `None`).
+        headers: Các header của yêu cầu HTTP (mặc định `None`).
+        timeout: Thời gian chờ tối đa (mặc định `DEFAULT_TIMEOUT`).
+    """
     proxy_url = get_httpx_proxies(proxy)
     if not headers:
         return _PooledClientContext(_get_pooled_client(proxy_url, None, timeout))

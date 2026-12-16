@@ -209,7 +209,12 @@ class ThreadsGraphQLClient(CometGraphQLClient):
 
     def _get_with_retry(self, url: str, headers: dict[str, str]):
         """Bản GET sinh đôi của CometGraphQLClient._post_with_retry - cùng backoff cho
-        429/5xx/mạng, khác method/URL (text_feed không phải GraphQL)."""
+        429/5xx/mạng, khác method/URL (text_feed không phải GraphQL).
+
+        Args:
+            url: Địa chỉ URL cần xử lý.
+            headers: Các header của yêu cầu HTTP.
+        """
         last_exc: Exception | None = None
         resp = None
         stressed = False

@@ -1,6 +1,6 @@
 # Chuẩn log và lỗi
 
-Một quy tắc chung cho cinemark-api, spider-hub và Worker cinemark: **log tiếng Việt, lỗi tiếng Anh, cùng một cấu trúc**.
+Một quy tắc chung cho cinemark-api, spider-hub và Worker cinemark: **log và thông điệp nội bộ tiếng Việt, thông điệp trên giao diện dùng i18n**.
 `tests/test_logging_standard.py` quét mã nguồn `social_crawler/`, nên lệch chuẩn là CI đỏ. Bản đầy đủ và bản gốc của chuẩn này nằm ở
 `cinemark-api/docs/logging.md`; hai repo giữ cùng nội dung.
 
@@ -12,7 +12,7 @@ Mỗi sự kiện là một dòng, gồm **mã sự kiện** cố định bằng
 logger.warning("proxy_degraded", platform=platform, proxy_url=url, error=exc)
 ```
 ```
-2026-11-23T04:39:52Z [warning] proxy_degraded  Proxy suy giảm, tạm nghỉ  platform=facebook proxy_url=… error=timeout error_type=ReadTimeout service=spider-hub
+2026-11-23T04:39:52Z [warning] proxy_degraded  ·  Proxy suy giảm, tạm nghỉ  platform=facebook proxy_url=… error=timeout error_type=ReadTimeout service=spider-hub
 ```
 
 | Trường | Ý nghĩa |
@@ -43,20 +43,12 @@ logger.warning("proxy_degraded", platform=platform, proxy_url=url, error=exc)
 | `warning` | Lỗi tạm thời đã retry hoặc phần việc suy giảm nhưng hệ thống vẫn chạy. |
 | `error` | Thao tác hỏng, cần người xử lý (kèm `telegram=True` khi cần báo). |
 
-## 2. Lỗi (tiếng Anh)
+## 2. Lỗi và trạng thái
 
-Mọi exception và message lỗi **bằng tiếng Anh**: câu đầy đủ, viết hoa đầu, không chấm cuối, có định danh khi hữu ích.
-
-```python
-raise D1Error(f"Missing environment variable {name}")
-raise SettingsUnavailable(
-    f"proxy_settings is missing key {key!r} - deploy/restart cinemark-api so it writes the new key"
-)
-```
-
-- Lỗi của spider-hub chỉ đi vào log, exit code hoặc `last_error` hiển thị trên dashboard; không có body HTTP. Tên class lỗi nghiệp vụ
-  (`CrawlJobSkipped`, `CheckpointRequiredError`, `ProxyPoolExhaustedError`...) là mã máy đọc được, message là tiếng Anh.
-- Chuỗi hiển thị cho người vận hành không phải exception (ví dụ trạng thái `last_status` của nguồn proxy) không thuộc quy tắc này.
+- Viết thông điệp nội bộ do ứng dụng tạo bằng tiếng Việt và giữ mã của từng tình huống ổn định để worker, script
+  và bộ lọc xử lý được. Các chi tiết từ thư viện hoặc dịch vụ ngoài giữ nguyên trong trường chẩn đoán.
+- Khi trạng thái đi vào giao diện, dùng mã ổn định và dữ liệu kèm theo để giao diện chọn bản dịch theo ngôn ngữ.
+  Trường kỹ thuật đã phát hành cũng có thể được đọc bởi các phiên bản dashboard cũ.
 
 ## 3. Ghi lỗi vào log
 
@@ -95,3 +87,9 @@ Danh sách ngoại lệ nằm ở đầu `tests/test_logging_standard.py`; thêm
 
 **Telegram:** mọi dòng `warning`/`error`/`critical` (hoặc `telegram=True`) được chuyển sang Telegram, nên chọn mức log theo bảng ở mục 1: lỗi tạm thời
 đã retry là `warning`, chỉ lỗi cần người xử lý mới là `error`.
+
+## Chú thích Python
+
+Dùng docstring tiếng Việt theo kiểu Google cho hàm, phương thức và lớp. Mở đầu bằng câu ngắn mô tả hành vi.
+Dùng `Args:` để giải thích vai trò của tham số, `Returns:` hoặc `Yields:` cho kết quả và các trường hợp đặc biệt,
+`Raises:` cho lỗi thuộc hợp đồng của hàm. Với đoạn xử lý khó hiểu, comment giải thích lý do và điều kiện cần giữ.

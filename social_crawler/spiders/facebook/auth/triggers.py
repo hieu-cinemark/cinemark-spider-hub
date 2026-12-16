@@ -61,7 +61,12 @@ def pass_consent_page(page, back_to: str) -> None:
 def type_search(page, query: str) -> bool:
     """Gõ `query` vào ô tìm kiếm trên thanh trên cùng rồi nhấn Enter, như người thật. True khi đã tới một trang kết quả
     (/search/...). False khi không thấy ô tìm kiếm, hoặc Enter rơi vào một gợi ý trong dropdown (Page/Profile/Group đang
-    được chọn sẵn - lý do trước đây bootstrap mở thẳng URL) - chỗ gọi tự quyết định có mở URL kết quả không."""
+    được chọn sẵn - lý do trước đây bootstrap mở thẳng URL) - chỗ gọi tự quyết định có mở URL kết quả không.
+
+    Args:
+        page: Trang đang được xử lý.
+        query: Chuỗi truy vấn.
+    """
     box = find_first_visible(
         page, SEARCH_BOX_SELECTORS, "search box", "debug_search_box", timeout_ms=6000, required=False
     )
@@ -87,7 +92,11 @@ def search_trigger(query: str):
     """Trả hàm `trigger(page)` cho bootstrap tìm kiếm Facebook: đi từ trang chủ, lướt feed, GÕ từ khoá vào ô tìm kiếm
     rồi bấm tab "Bài viết" như người thật (mở thẳng URL kết quả dễ dính checkpoint với phiên vừa nạp cookie). Rơi
     vào dropdown gợi ý thì mới mở `/search/posts/?q=...`. Dùng `/search/posts/` thay vì `/search/top/` vì "Top" xếp
-    hạng cá nhân hoá và trộn người/page/group."""
+    hạng cá nhân hoá và trộn người/page/group.
+
+    Args:
+        query: Chuỗi truy vấn.
+    """
 
     def trigger(page):
         # 27/10/2026: vào trang chủ, lướt feed, GÕ từ khoá vào ô tìm kiếm rồi bấm tab "Bài viết" - như người thật.
@@ -135,7 +144,11 @@ def search_trigger(query: str):
 def _open_comments_sorted_newest(page) -> None:
     """Điều hướng permalink của một bài tới danh sách comment sắp xếp "Mới nhất" - dùng chung
     cho comments_trigger và replies_trigger bên dưới, vì lấy reply cần đúng cùng thiết lập đó
-    (comment đã mở, đã sắp xếp) trước khi tìm được một comment có reply để mở rộng."""
+    (comment đã mở, đã sắp xếp) trước khi tìm được một comment có reply để mở rộng.
+
+    Args:
+        page: Trang đang được xử lý.
+    """
     # URL /videos/ (trình phát Video Home) hoặc /reel/ hoàn toàn không hiện danh sách comment
     # cho tới khi bấm cái này - permalink bài thường đã mở sẵn comment, nên đây là cố gắng hết
     # mức (click_first lặng lẽ nuốt "không tìm thấy gì", giống dismiss_cookie_banner) thay vì
@@ -252,7 +265,11 @@ def replies_trigger(post_url: str):
     """Giống comments_trigger, nhưng đi tiếp tới việc thực sự mở rộng reply của một comment (bấm
     "N phản hồi"/"N replies") thay vì chỉ cuộn qua - cú bấm đó là thứ bắn request GraphQL mà
     bootstrap.py cần bắt cho `--type replies` (xem pick_comments_request trong
-    request_capture.py, dùng lại nguyên cho lần bắt này)."""
+    request_capture.py, dùng lại nguyên cho lần bắt này).
+
+    Args:
+        post_url: Địa chỉ URL của bài viết.
+    """
 
     def trigger(page):
         page.goto(post_url, wait_until="domcontentloaded")

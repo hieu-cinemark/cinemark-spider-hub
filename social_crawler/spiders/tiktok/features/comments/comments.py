@@ -116,6 +116,7 @@ class TikTokCommentsSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `TikTokCommentsSpider`."""
         super().__init__(*args, **kwargs)
         self.video_id = video_id
         self.video_url = video_url
@@ -182,7 +183,7 @@ class TikTokCommentsSpider(scrapy.Spider):
                             telegram=True,
                             video_id=self.video_id,
                             error=exc,
-                            hint="every synthetic identity got empty comment/list",
+                            hint="Mọi danh tính synthetic đều nhận comment/list rỗng.",
                         )
                         sys.exit(1)
                     except pool.ProxyPoolExhaustedError as exc:
@@ -203,7 +204,7 @@ class TikTokCommentsSpider(scrapy.Spider):
                     telegram=True,
                     error=exc,
                     video_id=self.video_id,
-                    hint="proxy/network problem on synthetic comment client - not a Dynosaur issue",
+                    hint="Lỗi proxy/mạng trên client bình luận synthetic - không phải lỗi chữ ký Dynosaur.",
                 )
                 note_transient_error("tiktok", "network_error", self._cache)
                 # Mọi lần thử lại đều không nhận được response HTTP nào (xem docstring của
@@ -261,14 +262,22 @@ class TikTokCommentsSpider(scrapy.Spider):
         return round(self._collected_count() * 100 / self._reported_total, 1)
 
     def _has_clear_gap(self) -> bool:
-        """Có khoảng thiếu rõ ràng: TikTok báo tổng và ta mới lấy dưới SEGMENT_MIN_GAP_PERCENT% của nó."""
+        """Có khoảng thiếu rõ ràng: TikTok báo tổng và ta mới lấy dưới SEGMENT_MIN_GAP_PERCENT% của nó.
+
+        Returns:
+            `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+        """
         if self._reported_total <= 0:
             return False
         return self._collected_count() * 100 < self._reported_total * SEGMENT_MIN_GAP_PERCENT
 
     @staticmethod
     def _is_android_soft_block(data: dict) -> bool:
-        """Trang đầu không có comment: có dấu hiệu bị chặn mềm (response thiếu status_code/comments, hoặc total > 0)."""
+        """Trang đầu không có comment: có dấu hiệu bị chặn mềm (response thiếu status_code/comments, hoặc total > 0).
+
+        Returns:
+            `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+        """
         if "status_code" not in data or "comments" not in data:
             return True
         try:
@@ -296,7 +305,11 @@ class TikTokCommentsSpider(scrapy.Spider):
             return None
 
     def _first_time(self, event: str) -> bool:
-        """True đúng một lần cho mỗi `event` trong một job - để cảnh báo thiếu cấu hình không lặp ở mỗi lần thử."""
+        """True đúng một lần cho mỗi `event` trong một job - để cảnh báo thiếu cấu hình không lặp ở mỗi lần thử.
+
+        Args:
+            event: Sự kiện cần xử lý.
+        """
         if event in self._warned_events:
             return False
         self._warned_events.add(event)
@@ -529,6 +542,7 @@ class TikTokCommentsSpider(scrapy.Spider):
             self._walk_hit_page_limit = True
 
     async def _publish_comment(self, comment: dict) -> AsyncIterator[TikTokCommentItem]:
+        """Phát hành bình luận."""
         comment_id = comment["comment_id"]
         if self._cache and self._cache.sadd(SEEN_COMMENTS_KEY, comment_id) == 0:
             return

@@ -91,7 +91,11 @@ def _viewport_for(account_key: str | None) -> dict:
     Facebook tin một dấu vân tay thiết bị *nhất quán* giữa các phiên hơn là bất kỳ độ phân
     giải cụ thể nào, nên viewport của một tài khoản không nên dao động giữa các lần bootstrap
     như khoảng cuộn/nhịp độ nên dao động. Không có account_key (luồng tay/ẩn danh) thì quay
-    về kích thước cố định ban đầu."""
+    về kích thước cố định ban đầu.
+
+    Args:
+        account_key: Khoá nhận diện tài khoản.
+    """
     if not account_key:
         return _VIEWPORT_POOL[0]
     digest = hashlib.sha256(account_key.encode()).hexdigest()
@@ -117,6 +121,7 @@ def _display_for(user_agent: str, viewport: dict) -> dict:
 
 
 def _apply_ua_override(context, page, override: dict) -> None:
+    """Áp dụng `ua_override`."""
     try:
         context.new_cdp_session(page).send("Emulation.setUserAgentOverride", override)
     except Exception as exc:  # noqa: BLE001 - không đặt được thì trang vẫn chạy với UA mặc định, chỉ log

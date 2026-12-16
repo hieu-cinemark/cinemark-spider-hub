@@ -42,6 +42,11 @@ def _already_done(run_id: str | None) -> bool:
 
 
 def _mark_done(run_id: str | None) -> None:
+    """Đánh dấu `done`.
+
+    Args:
+        run_id: Mã định danh lượt chạy.
+    """
     if not run_id:
         return
     try:
@@ -52,7 +57,12 @@ def _mark_done(run_id: str | None) -> None:
 
 def _hand_off_to_redis_queue(queue_key: str, request: dict[str, Any]) -> None:
     """Đẩy request vào hàng đợi Redis cho các worker. Redis lỗi thì raise QueueHandoffFailed (retryable) để vòng Kafka không commit
-    message - nếu nuốt lỗi rồi commit thì request mất hẳn."""
+    message - nếu nuốt lỗi rồi commit thì request mất hẳn.
+
+    Args:
+        queue_key: Khoá của hàng đợi.
+        request: Yêu cầu cần xử lý.
+    """
     try:
         RedisCache().lpush_json(queue_key, request)
     except Exception as exc:
@@ -61,7 +71,11 @@ def _hand_off_to_redis_queue(queue_key: str, request: dict[str, Any]) -> None:
 
 async def handle_request(request: dict[str, Any]) -> bool:
     """Trả về True khi request bị bỏ qua (Dừng / drain), để consumer lấy message Kafka kế tiếp
-    mà không cần khoảng nghỉ giữa các request."""
+    mà không cần khoảng nghỉ giữa các request.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     platform = request.get("platform") or ""
     kind = request.get("type")
     # bypass_drain đánh dấu message mà cinemark-api gắn là lần kích hoạt có chủ đích riêng của
@@ -200,7 +214,11 @@ def _request_platform(request: dict[str, Any]) -> str | None:
     trước đây khiến một crawl request không có platform bị vòng lặp facebook nhận rồi lại bị
     từ chối ở đó là unsupported_platform; trả None cho trường hợp đó nghĩa là không vòng lặp
     nào nhận, nên nó rơi xuống dòng log nền tảng không nhận ra bên dưới, đúng như run_spider
-    từng tự tạo ra."""
+    từng tự tạo ra.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     from social_crawler.spiders.facebook.auth.public_comments import public_mode
 
     if public_mode(request):

@@ -94,7 +94,14 @@ def is_search_recipe(cache: Any) -> bool:
     Cache của key search có thể bị ghi bằng công thức khác: ngày 2026-10-05 cả Facebook lẫn
     Threads đều có key search chứa query comment/feed do một lần bootstrap comment ghi vào. Phát
     lại công thức đó bằng search() âm thầm bỏ qua từ khoá (biến `query`/`text` không có trong
-    mẫu nên phần ghi đè không áp được), nên phải kiểm tra trước khi tin cache."""
+    mẫu nên phần ghi đè không áp được), nên phải kiểm tra trước khi tin cache.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     if not isinstance(cache, dict):
         return False
     return "search" in str(cache.get("fb_api_req_friendly_name") or "").lower()
@@ -166,6 +173,12 @@ class CometGraphQLClient(ThrottleMixin):
     COMMENTS_ID_KEY = "id"
 
     def __init__(self, redis_cache: RedisCache | None = None, account: str | None = None):
+        """Khởi tạo `CometGraphQLClient`.
+
+        Args:
+            redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis (mặc định `None`).
+            account: Tài khoản dùng cho thao tác (mặc định `None`).
+        """
         self._redis = redis_cache or RedisCache()
         # Mặc định là tài khoản mà bootstrap.py vừa đăng nhập (lại) gần nhất - xem
         # ACTIVE_ACCOUNT_REDIS_KEY - để việc xoay vòng qua platform_accounts trong các lần chạy
@@ -322,6 +335,11 @@ class CometGraphQLClient(ThrottleMixin):
         )
 
     def _prepare_cache(self, cache):
+        """Chuẩn bị bộ nhớ đệm.
+
+        Args:
+            cache: Bộ nhớ đệm dùng cho thao tác.
+        """
         if self.PLATFORM == "facebook":
             from social_crawler.spiders.facebook.auth.sdk_fallback import is_http_recipe, profile
 
@@ -456,6 +474,7 @@ class CometGraphQLClient(ThrottleMixin):
         self._check_protocol_pause()
 
     def _check_protocol_pause(self) -> None:
+        """Kiểm tra `protocol_pause`."""
         if self.PLATFORM != "facebook" or not getattr(self, "_redis", None):
             return
         try:
@@ -470,6 +489,7 @@ class CometGraphQLClient(ThrottleMixin):
             ) from pool.ProxyPoolExhaustedError("protocol_pause")
 
     def _pause_protocol(self, category: str, response=None) -> None:
+        """Tạm dừng `protocol`."""
         self._session_dead = True
         details = {"category": category, "status": getattr(response, "status_code", None)}
         self._redis.set(
@@ -490,7 +510,11 @@ class CometGraphQLClient(ThrottleMixin):
             raise NetworkError("Facebook cookie snapshot could not be committed; requests stopped") from exc
 
     def _check_response_security_body(self, response) -> None:
-        """Xem lỗi có cấu trúc trước khi thử lại, kể cả khi server trả HTTP 5xx."""
+        """Xem lỗi có cấu trúc trước khi thử lại, kể cả khi server trả HTTP 5xx.
+
+        Args:
+            response: Phản hồi nhận được từ dịch vụ.
+        """
         if self.PLATFORM != "facebook":
             return
         from social_crawler.spiders.facebook.auth.http_refresh import check_security_errors
@@ -797,7 +821,11 @@ class CometGraphQLClient(ThrottleMixin):
         return parsed
 
     def _wait_after_empty_node(self, friendly_name: str | None) -> None:
-        """Nghỉ dài trước lần thử lại duy nhất; vẫn kiểm quyền dùng tài khoản trong lúc chờ (lease có thể mất)."""
+        """Nghỉ dài trước lần thử lại duy nhất; vẫn kiểm quyền dùng tài khoản trong lúc chờ (lease có thể mất).
+
+        Args:
+            friendly_name: Tên của `friendly`.
+        """
         wait = random.uniform(*EMPTY_NODE_RETRY_WAIT_SECONDS)
         account_events.record(self.PLATFORM, self._account, "empty_node", friendly_name=friendly_name)
         logger.warning(
@@ -809,7 +837,11 @@ class CometGraphQLClient(ThrottleMixin):
             self._ensure_lease()
 
     def _note_empty_node(self, friendly_name: str | None) -> bool:
-        """Ghi một lần "vẫn rỗng sau khi nghỉ"; True khi tài khoản đã gặp EMPTY_NODE_REST_AFTER lần như vậy trong cửa sổ."""
+        """Ghi một lần "vẫn rỗng sau khi nghỉ"; True khi tài khoản đã gặp EMPTY_NODE_REST_AFTER lần như vậy trong cửa sổ.
+
+        Args:
+            friendly_name: Tên của `friendly`.
+        """
         key = f"facebook:empty_node:{self._account}"
         now = time.time()
         try:
@@ -824,6 +856,11 @@ class CometGraphQLClient(ThrottleMixin):
         return len(seen) >= EMPTY_NODE_REST_AFTER
 
     def _check_session_headers(self, response) -> None:
+        """Kiểm tra `session_headers`.
+
+        Args:
+            response: Phản hồi nhận được từ dịch vụ.
+        """
         if self.PLATFORM != "facebook":
             return
         from social_crawler.spiders.facebook.auth.http_refresh import logout_signal, redirects_to_checkpoint

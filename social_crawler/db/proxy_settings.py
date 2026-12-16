@@ -31,6 +31,7 @@ class SettingsUnavailable(RuntimeError):
 
 
 class ProviderConfig(TypedDict):
+    """Cấu hình runtime của một nhà cung cấp proxy."""
     key: str
     # Link đổi IP của nguồn. Có thể chứa placeholder {token} / {proxy} / {username} /
     # {password} - xem clients/proxy_provider.py.

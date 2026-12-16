@@ -42,7 +42,11 @@ LEASE_KEY_TMPL = "proxy_lease:{endpoint}"
 
 
 def endpoint(proxy_url: str | None) -> str:
-    """host:port của proxy, chữ thường, bỏ scheme và thông tin đăng nhập - khoá giữ chỗ và cách nhận ra hai dòng cùng cổng."""
+    """host:port của proxy, chữ thường, bỏ scheme và thông tin đăng nhập - khoá giữ chỗ và cách nhận ra hai dòng cùng cổng.
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     raw = str(proxy_url or "").strip()
     parsed = urlparse(raw if "://" in raw else f"//{raw}")
     host = (parsed.hostname or raw).lower()
@@ -62,11 +66,21 @@ def _owner(account_key: str) -> str:
 
 
 def _candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
-    """Proxy dùng được của pool (đang bật, không cooldown, đúng nền tảng); proxy dùng lâu nhất chưa dùng lại đứng trước."""
+    """Proxy dùng được của pool (đang bật, không cooldown, đúng nền tảng); proxy dùng lâu nhất chưa dùng lại đứng trước.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        pool_id: Mã định danh của `pool`.
+    """
     return d1_pool.lease_candidates(platform, pool_id)
 
 
 def _mark_used(proxy_id: int) -> None:
+    """Đánh dấu `used`.
+
+    Args:
+        proxy_id: Mã định danh proxy.
+    """
     try:
         d1_pool.mark_proxy_used(proxy_id)
     except d1.D1Error as exc:
@@ -76,7 +90,14 @@ def _mark_used(proxy_id: int) -> None:
 def claim(platform: str, account_key: str, cache: RedisCache | None = None, *, pool_id: str | None) -> ProxyRow | None:
     """Proxy trống tốt nhất trong ĐÚNG pool của tài khoản này, đã giữ chỗ cho nó; None khi mọi proxy của pool đang được tài khoản
     khác dùng / cooldown (không mượn proxy pool khác). Tài khoản đang giữ sẵn một proxy (job trước chưa nhả) thì nhận lại đúng
-    proxy đó. pool_id None = tài khoản không có pool: raise AccountHasNoPoolError."""
+    proxy đó. pool_id None = tài khoản không có pool: raise AccountHasNoPoolError.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        pool_id: Mã định danh của `pool`.
+    """
     owner = _owner(account_key)
     if not pool_id:
         logger.error("account_has_no_pool", platform=platform, account=owner, action="claim_proxy")
@@ -104,7 +125,13 @@ def claim(platform: str, account_key: str, cache: RedisCache | None = None, *, p
 
 
 def touch(proxy: dict | None, account_key: str | None, cache: RedisCache | None = None) -> None:
-    """Gia hạn chỗ giữ sau mỗi request (chỉ khi tài khoản này vẫn đang giữ)."""
+    """Gia hạn chỗ giữ sau mỗi request (chỉ khi tài khoản này vẫn đang giữ).
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        account_key: Khoá nhận diện tài khoản.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     if not proxy or not proxy.get("url") or not account_key:
         return
     try:
@@ -114,7 +141,13 @@ def touch(proxy: dict | None, account_key: str | None, cache: RedisCache | None 
 
 
 def release(proxy: dict | None, account_key: str | None = None, cache: RedisCache | None = None) -> None:
-    """Nhả proxy cho job kế tiếp. Có account_key thì chỉ nhả khi chính tài khoản đó đang giữ."""
+    """Nhả proxy cho job kế tiếp. Có account_key thì chỉ nhả khi chính tài khoản đó đang giữ.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        account_key: Khoá nhận diện tài khoản (mặc định `None`).
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     if not proxy or not proxy.get("url"):
         return
     key = _lease_key(proxy["url"])

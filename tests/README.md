@@ -53,7 +53,9 @@ thật, không ngủ theo thời gian nghỉ thật - test nào cần thì tự 
 | `test_threads_profiles.py` | features/profiles của Threads: parse response hovercard + worker hàng đợi (client/Redis giả, không gọi Threads thật). |
 | `test_threads_public_channel.py` | Kênh Threads không đăng nhập: client gửi đủ cờ provider, lật trang dừng đúng mốc, job gửi bài source=page. |
 | `test_threads_search_overrides.py` | threads graphql_client._search_overrides: biến "recent" (tab "Gần đây") giữ đúng kiểu giá trị của mẫu đã bắt. |
+| `test_tiktok_client_signing.py` | Tích hợp bộ ký với client TikTok: một danh tính -> một `f8`, cả X-Dynosaur lẫn X-Gnarly của cùng request khai cùng dấu vân tay thiết bị, đủ 4 tham số ký, X-Gnarly băm đúng chuỗi đã nối X-Dynosaur + msToken. |
 | `test_tiktok_combined_search.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
+| `test_tiktok_signature_golden.py` | Khoá hành vi hai bộ ký TikTok: token vàng (fixtures/tiktok_signature_golden.json) sinh từ bản trước khi gộp 16/12/2026, payload tự nhất quán, f8 dùng chung, tham số chết đã bỏ. |
 | `test_tiktok_identity.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
 | `test_tiktok_lanes.py` | Lane TikTok: mỗi lane giữ port proxy riêng; một lane (mặc định) giữ hành vi cũ. |
 | `test_tiktok_paging.py` | TikTok: thử lại lần gọi có ký đầu tiên, cỡ trang comment, đổi danh tính khi lật trang video kênh. |

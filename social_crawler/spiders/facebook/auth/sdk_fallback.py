@@ -185,7 +185,12 @@ def _transport_problems(user_agent: str) -> list[str]:
 
 
 def seed(cache, account: str) -> dict | None:
-    """Đọc phiên có sẵn; không bao giờ đăng nhập, mượn cookie hay bịa UA gốc."""
+    """Đọc phiên có sẵn; không bao giờ đăng nhập, mượn cookie hay bịa UA gốc.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account: Tài khoản dùng cho thao tác.
+    """
     if not enabled():
         return None
     from social_crawler.db.accounts import get_account_by_key, is_account_usable, session_setup_blocked
@@ -307,7 +312,12 @@ def check_response(client, response) -> None:
     """Kiểm tra phản hồi của bước dò (discovery) qua HTTP và ném lỗi tương ứng: phiên bị loại (401, mã lỗi đăng xuất)
     -> `SessionExpiredError`; 429 -> `RateLimitedError`; 403 hoặc tín hiệu hạn chế -> `AccountRestrictedError`
     (đồng thời đánh dấu tài khoản bị hạn chế); checkpoint -> lỗi checkpoint; mã khác 200, quá `MAX_BYTES` hoặc có
-    `error` -> `GraphQLResponseError`. Không thử lại."""
+    `error` -> `GraphQLResponseError`. Không thử lại.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     from social_crawler.spiders.common.comet_errors import (
         AccountRestrictedError,
         GraphQLResponseError,
@@ -351,7 +361,12 @@ def check_response(client, response) -> None:
 
 
 def raise_network_stop(client, exc):
-    """GET thiết lập lỗi là lỗi proxy: job được xếp lại, tài khoản không bị đổ lỗi."""
+    """GET thiết lập lỗi là lỗi proxy: job được xếp lại, tài khoản không bị đổ lỗi.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+        exc: Ngoại lệ bắt được.
+    """
     from social_crawler.runtime.pool import ProxyPoolExhaustedError
     from social_crawler.spiders.common.comet_errors import NetworkError
 
@@ -514,6 +529,7 @@ def ensure_recipe(client, feature: str) -> bool:
 
 
 def main():
+    """Chạy điểm vào của công cụ dòng lệnh."""
     import argparse
 
     from social_crawler.runtime import account_lease

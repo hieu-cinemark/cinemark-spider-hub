@@ -50,7 +50,11 @@ def current_host() -> str:
 
 
 def is_owned_by_other(account_row: dict[str, Any], host: str | None = None) -> bool:
-    """True khi dòng tài khoản (đã đọc từ D1, có trường session_host) thuộc máy khác. Chỉ so giá trị đã có, không đọc D1."""
+    """True khi dòng tài khoản (đã đọc từ D1, có trường session_host) thuộc máy khác. Chỉ so giá trị đã có, không đọc D1.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     my_host = host or current_host()
     owner = str(account_row.get("session_host") or "").strip()
     if not owner:
@@ -59,7 +63,11 @@ def is_owned_by_other(account_row: dict[str, Any], host: str | None = None) -> b
 
 
 def read_owner(account: str) -> str | None:
-    """Máy sở hữu tài khoản theo D1 (không dùng bộ nhớ đệm), None khi chưa ai nhận. D1 lỗi thì raise D1Error."""
+    """Máy sở hữu tài khoản theo D1 (không dùng bộ nhớ đệm), None khi chưa ai nhận. D1 lỗi thì raise D1Error.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+    """
     return db_accounts.get_session_host("facebook", account)
 
 
@@ -95,7 +103,12 @@ def claim_or_check(cache: Any, account: str, host: str | None = None) -> bool:
 
 
 def forget_cached_owner(cache: Any, account: str) -> None:
-    """Xoá bộ nhớ đệm chủ sở hữu của tài khoản (sau khi chuyển phiên) để lần kiểm tra sau đọc lại D1."""
+    """Xoá bộ nhớ đệm chủ sở hữu của tài khoản (sau khi chuyển phiên) để lần kiểm tra sau đọc lại D1.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account: Tài khoản dùng cho thao tác.
+    """
     cache.delete(OWNER_CACHE_KEY_TMPL.format(account=account))
 
 

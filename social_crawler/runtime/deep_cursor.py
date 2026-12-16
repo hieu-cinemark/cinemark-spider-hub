@@ -47,6 +47,7 @@ def _save(cache: RedisCache, keyword_id: str, state: dict[str, Any]) -> None:
 
 
 def floor_for(released_at: str | None, today: date) -> date:
+    """Xác định mốc xa nhất được phép duyệt cho tác vụ tìm kiếm sâu."""
     try:
         anchor = date.fromisoformat(str(released_at or "")[:10])
     except ValueError:

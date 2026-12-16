@@ -23,7 +23,11 @@ def account_key(user: str) -> str:
 def next_account(redis_cache: RedisCache) -> dict[str, str] | None:
     """None nếu không có dòng threads đang bật nào trong platform_accounts - chỗ gọi coi đó là
     "quay về đăng nhập tay / một slot mặc định duy nhất", giống nghĩa của INSTAGRAM_ACCOUNTS
-    rỗng trước đây."""
+    rỗng trước đây.
+
+    Args:
+        redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis.
+    """
     from social_crawler.accounts.warmup import unwarmed_account_ids
 
     # Tài khoản mới đang trong giai đoạn nuôi (services/warmup.py) chưa được vào vòng xoay crawl.

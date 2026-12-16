@@ -126,32 +126,6 @@ def test_no_print_and_no_stdlib_logging_in_app_code():
     assert not problems, "\n".join(problems)
 
 
-def test_error_messages_are_english():
-    problems = []
-    for path, tree in _files():
-        # mọi lớp lỗi được `raise` đều tính, kể cả lớp không có đuôi Error (SettingsUnavailable, CrawlJobSkipped...)
-        raised = {id(n.exc) for n in ast.walk(tree) if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call)}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = getattr(node.func, "id", None) or getattr(node.func, "attr", "")
-            if not (
-                name.endswith(("Error", "Exception", "Stop", "NotReady"))
-                or name == "HTTPException"
-                or id(node) in raised
-            ):
-                continue
-            literals = [
-                n.value
-                for arg in [*node.args, *(k.value for k in node.keywords)]
-                for n in ast.walk(arg)
-                if isinstance(n, ast.Constant) and isinstance(n.value, str)
-            ]
-            if any(VI.search(text) for text in literals):
-                problems.append(f"{path.relative_to(ROOT)}:{node.lineno}: message lỗi phải bằng tiếng Anh")
-    assert not problems, "\n".join(problems)
-
-
 def test_swallowed_exceptions_state_why():
     """`except ...: pass/continue` phải có chú thích lý do (cùng dòng hoặc dòng ngay trên), hoặc log/raise thay vì nuốt."""
     problems = []

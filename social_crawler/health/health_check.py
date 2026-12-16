@@ -64,6 +64,7 @@ def _streak_key(name: str) -> str:
 
 
 def _record_outcome(redis_cache: RedisCache, name: str, *, ok: bool) -> int:
+    """Ghi nhận `outcome`."""
     key = _streak_key(name)
     if ok:
         redis_cache.delete(key)

@@ -28,7 +28,11 @@ def is_platform_draining(platform: str) -> bool:
 def stopped_at(platform: str) -> float | None:
     """Thời điểm epoch của lần bấm Dừng gần nhất của nền tảng. crawl_jobs.request_stop của cinemark-api lưu ở
     platform_stop_cutoff, sống độc lập với cờ drain (cờ này bị một lần Run mới gỡ); platform_drain cũng mang giá trị đó,
-    cho bản cinemark-api chưa có cutoff. None khi chưa bấm Dừng gần đây, hoặc cờ chỉ lưu "1" trơn."""
+    cho bản cinemark-api chưa có cutoff. None khi chưa bấm Dừng gần đây, hoặc cờ chỉ lưu "1" trơn.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     cache = RedisCache()
     for key in (f"platform_stop_cutoff:{platform}", f"platform_drain:{platform}"):
         value = cache.get(key)
@@ -38,6 +42,11 @@ def stopped_at(platform: str) -> float | None:
 
 
 def start_task(request: dict[str, Any]) -> None:
+    """Bắt đầu tác vụ.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     platform = request.get("platform")
     run_id = request.get("run_id")
     if not platform or not run_id:
@@ -55,7 +64,13 @@ def finish_task(request: dict[str, Any], status: str, error: str | None = None) 
     """Đánh dấu một job đã kết thúc: gỡ khỏi danh sách "đang chạy" của nền tảng (cần cả `platform` và `run_id`), ghi
     một dòng vào lịch sử `task_history` (giới hạn độ dài) cho dashboard, và với job `comments` ghi thêm vào
     `COMMENT_COMPLETIONS_KEY` để cinemark-api cập nhật trạng thái cào bình luận của bài. `status` do chỗ gọi
-    (dispatch.py) truyền vào, `error` là lý do khi job lỗi."""
+    (dispatch.py) truyền vào, `error` là lý do khi job lỗi.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+        status: Trạng thái cần xử lý.
+        error: Lỗi gặp trong quá trình xử lý (mặc định `None`).
+    """
     platform = request.get("platform")
     run_id = request.get("run_id")
     if platform and run_id:

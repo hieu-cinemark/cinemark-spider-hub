@@ -17,7 +17,6 @@ Truyền -a dedupe=false để tắt khử trùng giữa các lượt chạy - m
 from __future__ import annotations
 
 import asyncio
-import sys
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 
@@ -34,36 +33,25 @@ from social_crawler.constants.threads import (
 )
 from social_crawler.core.logger import get_logger
 from social_crawler.runtime import pool
-from social_crawler.spiders.common.comet_errors import (
-    GraphQLDocumentError,
-    GraphQLResponseError,
-    GraphQLSchemaError,
-    RequestBudgetExceeded,
-)
-from social_crawler.spiders.common.error_alerts import note_transient_error
+from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.common.search_query import build_search_query
-from social_crawler.spiders.threads.auth.graphql_client import (
-    CheckpointRequiredError,
-    NetworkError,
-    RateLimitedError,
-    SessionExpiredError,
-    ThreadsGraphQLClient,
-    find_page_info,
-)
+from social_crawler.spiders.threads.auth.graphql_client import ThreadsGraphQLClient, find_page_info
 from social_crawler.spiders.threads.features.search.extract import extract_response
 from social_crawler.spiders.threads.items import ThreadsPostItem
 
 logger = get_logger(__name__)
 
 
-class ThreadsSearchSpider(scrapy.Spider):
+class ThreadsSearchSpider(CometSpiderMixin, scrapy.Spider):
     """Spider `threads_search`: tìm bài Threads theo từ khoá bằng GraphQL đã bootstrap (không mở trình duyệt), gửi lên
     Kafka `raw_posts`. Tham số `-a`: `query`, `keyword_id`, `count` (10), `max_pages`, `dedupe`, `recent` (sắp mới
     nhất)."""
 
     name = "threads_search"
+    PLATFORM = "threads"
+    TRANSIENT_EXIT_CODE = pool.PROXY_EXHAUSTED_EXIT_CODE
 
     # Spider này không bao giờ đi qua downloader của Scrapy (nó gọi thẳng curl_cffi để giả dấu
     # vân tay TLS của Chrome thật), nên robots.txt và downloader middleware không áp dụng ở đây.
@@ -80,6 +68,7 @@ class ThreadsSearchSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `ThreadsSearchSpider`."""
         super().__init__(*args, **kwargs)
         self.query = query
         # Bỏ bài không chứa từ khoá + dừng sớm khi tìm kiếm trả toàn bài lạc đề - xem spiders/keyword_filter.py.
@@ -111,69 +100,18 @@ class ThreadsSearchSpider(scrapy.Spider):
 
         try:
             client = ThreadsGraphQLClient(redis_cache=self._cache)
-        except SessionExpiredError as exc:
-            logger.error(
-                "session_expired",
-                error=exc,
-                hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
-            )
-            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
-        except RateLimitedError as exc:
-            logger.error("rate_limited", telegram=True, error=exc)
-            note_transient_error("threads", "rate_limited", self._cache)
-            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
-        except NetworkError as exc:
-            logger.error(
-                "network_error",
-                telegram=True,
-                error=exc,
-                hint="check connectivity to the platform_proxies row for platform='threads' - "
-                "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
-            )
-            note_transient_error("threads", "network_error", self._cache)
-            pool.abort_spider_for_network_error(exc)
+        except COMET_SPIDER_ERRORS as exc:
+            await self._kafka.stop()
+            self._handle_comet_error(exc, log=logger, cache=self._cache)
+            return
 
         # Trần request mỗi giờ của tài khoản Threads (services/search_budget.py): chạm trần thì dừng gọn giữa job.
         client.enforce_hourly_cap = True
         try:
             async for item in self._crawl(client):
                 yield item
-        except RequestBudgetExceeded as exc:
-            logger.info("request_budget_exhausted", error=exc)
-        except SessionExpiredError as exc:
-            logger.error(
-                "session_expired",
-                error=exc,
-                hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
-            )
-            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
-        except CheckpointRequiredError as exc:
-            # _run() đã tắt tài khoản và gửi cảnh báo Telegram (xem comet_graphql_client.py) - chỉ cần
-            # dừng lượt crawl ở đây.
-            logger.error("checkpoint_required", error=exc)
-            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
-        except RateLimitedError as exc:
-            logger.error("rate_limited", telegram=True, error=exc)
-            note_transient_error("threads", "rate_limited", self._cache)
-            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
-        except (GraphQLDocumentError, GraphQLSchemaError, GraphQLResponseError) as exc:
-            logger.error(
-                "threads_graphql_error",
-                telegram=True,
-                error=exc,
-                hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
-            )
-            sys.exit(1)
-        except NetworkError as exc:
-            logger.error(
-                "network_error",
-                telegram=True,
-                error=exc,
-                hint="check connectivity to the platform_proxies row for platform='threads' - "
-                "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
-            )
-            note_transient_error("threads", "network_error", self._cache)
-            pool.abort_spider_for_network_error(exc)
+        except COMET_SPIDER_ERRORS as exc:
+            self._handle_comet_error(exc, log=logger, cache=self._cache)
         finally:
             await self._kafka.stop()
             save_yield(self._cache, self.keyword_id, self._off_topic)

@@ -20,6 +20,11 @@ from social_crawler.spiders.facebook.response_utils import get_path
 
 
 def extract_comments(response: dict[str, Any]) -> list[dict[str, Any]]:
+    """Trích xuất các bình luận.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     edges = _comments_connection(response).get("edges") or []
     return [extract_comment(edge.get("node") or {}) for edge in edges]
 
@@ -30,7 +35,14 @@ def find_comments_page_info(response: dict[str, Any]) -> dict[str, Any] | None:
     còn mang `feedback.replies_connection.page_info` riêng cho chuỗi reply của nó, và những
     cái đó bị gặp trước trong lượt duyệt theo chiều sâu (edges đứng trước page_info trong
     response) - luôn báo has_next_page=False vì không comment mẫu nào có reply, kể cả khi bản
-    thân danh sách comment rõ ràng còn trang nữa."""
+    thân danh sách comment rõ ràng còn trang nữa.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     return _comments_connection(response).get("page_info")
 
 
@@ -42,7 +54,11 @@ def _comments_connection(response: dict[str, Any]) -> dict[str, Any]:
     data.video.creation_story.reels_feedback_renderer.story.feedback.comment_list_renderer.feedback
     - nên quay về comment_rendering_instance_for_feed_location nông nhất ở bất cứ đâu. Nông
     nhất, vì mỗi node comment mang comment_rendering_instance riêng (tên khác) cho reply của
-    nó sâu hơn bên dưới."""
+    nó sâu hơn bên dưới.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     direct = get_path(response, "data", "node", "comment_rendering_instance_for_feed_location", "comments")
     if direct:
         return direct
@@ -66,7 +82,11 @@ def _shallowest(root: Any, key: str) -> Any:
 
 def comment_post_id(comment_id: str | None) -> str | None:
     """Bài mà một comment thuộc về, giải mã từ id GraphQL của nó (base64 của
-    "comment:<post id>_<comment id>"). None nếu không có dạng đó."""
+    "comment:<post id>_<comment id>"). None nếu không có dạng đó.
+
+    Args:
+        comment_id: Mã định danh bình luận.
+    """
     if not comment_id:
         return None
     try:
@@ -81,7 +101,11 @@ def comment_post_id(comment_id: str | None) -> str | None:
 
 def extract_replies(response: dict[str, Any]) -> list[dict[str, Any]]:
     """Giống extract_comments, nhưng cho response của get_replies()/get_replies_next_page() -
-    dùng lại nguyên extract_comment() vì node reply có dạng giống comment."""
+    dùng lại nguyên extract_comment() vì node reply có dạng giống comment.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     edges = _replies_connection(response).get("edges") or []
     return [extract_comment(edge.get("node") or {}) for edge in edges]
 
@@ -89,7 +113,14 @@ def extract_replies(response: dict[str, Any]) -> list[dict[str, Any]]:
 def find_replies_page_info(response: dict[str, Any]) -> dict[str, Any] | None:
     """`page_info` riêng của connection reply cho trang reply KẾ TIẾP của một comment. Xem
     docstring của find_comments_page_info ở trên để biết vì sao không thể chỉ dùng tìm kiếm
-    đệ quy chung của graphql_client.find_page_info."""
+    đệ quy chung của graphql_client.find_page_info.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     return _replies_connection(response).get("page_info")
 
 
@@ -108,6 +139,7 @@ def _replies_connection(response: dict[str, Any]) -> dict[str, Any]:
 
 
 def extract_comment(node: dict[str, Any]) -> dict[str, Any]:
+    """Trích xuất bình luận."""
     author = node.get("author") or {}
     created_time = node.get("created_time")
 
@@ -130,6 +162,11 @@ def extract_comment(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _format_date(timestamp: int | None) -> str | None:
+    """Định dạng ngày.
+
+    Args:
+        timestamp: Mốc thời gian của dữ liệu.
+    """
     if timestamp is None:
         return None
     return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
@@ -138,7 +175,11 @@ def _format_date(timestamp: int | None) -> str | None:
 def _find_reactors_count(node: dict[str, Any]) -> int | None:
     """Số like nằm trên một node Feedback theo từng comment, chỉ tới được qua một trong các link
     hành động của comment (Like/Dislike/Reply/...) - tất cả đều tham chiếu cùng object
-    feedback bên dưới, nên cái đầu tiên có nó là đủ."""
+    feedback bên dưới, nên cái đầu tiên có nó là đủ.
+
+    Returns:
+        Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
+    """
     for link in node.get("comment_action_links") or []:
         count = get_path(link, "comment", "feedback", "reactors", "count")
         if isinstance(count, int):

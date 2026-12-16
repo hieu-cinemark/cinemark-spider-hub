@@ -38,6 +38,7 @@ class _EngineErrorCounter(logging.Handler):
     """Đếm dòng ERROR của engine - engine chỉ log lỗi start(), không có stat hay signal nào cho nó."""
 
     def __init__(self) -> None:
+        """Khởi tạo `_EngineErrorCounter`."""
         super().__init__(level=logging.ERROR)
         self.count = 0
 
@@ -53,6 +54,7 @@ def classify(
     published: int,
     publish_failed: int,
 ) -> dict[str, Any]:
+    """Suy ra kết quả lượt thu thập từ bộ đếm lỗi và dữ liệu đã nhận."""
     if finish_reason == "shutdown":
         status = CANCELLED
     elif engine_errors or finish_reason not in ("finished", "closespider_timeout", "closespider_itemcount"):
@@ -73,6 +75,7 @@ def classify(
 
 
 def _write_atomic(path: str, outcome: dict[str, Any]) -> None:
+    """Ghi `atomic`."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".crawl-outcome-")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(outcome, handle)
@@ -80,7 +83,9 @@ def _write_atomic(path: str, outcome: dict[str, Any]) -> None:
 
 
 class CrawlOutcome:
+    """Ghi nhận kết quả thu thập ở lớp tích hợp với Scrapy."""
     def __init__(self, crawler: Any, path: str) -> None:
+        """Khởi tạo `CrawlOutcome`."""
         self._stats = crawler.stats
         self._path = path
         self._engine_errors = _EngineErrorCounter()

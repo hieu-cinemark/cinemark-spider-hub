@@ -45,7 +45,13 @@ def mark_session_dead(redis_cache: RedisCache, account_key: str, *, page_url: st
     lại bootstrap đúng tài khoản chết này, cứ khoảng 45 giây một lần. Giờ:
       - xoá storage_state đã lưu và con trỏ active nếu đang trỏ vào nó,
       - ghi last_check_status='dead' (để luồng đăng nhập lại nhặt nó),
-      - trả tài khoản về pool với lỗi nhẹ (cooldown) để next_account() chọn tài khoản khác."""
+      - trả tài khoản về pool với lỗi nhẹ (cooldown) để next_account() chọn tài khoản khác.
+
+    Args:
+        redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis.
+        account_key: Khoá nhận diện tài khoản.
+        page_url: Địa chỉ URL của trang.
+    """
     redis_cache.delete(STATE_REDIS_KEY_TMPL.format(account=account_key))
     if redis_cache.get(ACTIVE_ACCOUNT_REDIS_KEY) == account_key:
         redis_cache.delete(ACTIVE_ACCOUNT_REDIS_KEY)
@@ -70,7 +76,11 @@ def _is_valid_storage_state(state: Any) -> bool:
     """Kiểm tra nhanh một dict storage_state Playwright nạp từ Redis trước khi đưa cho
     new_context() - một cache hỏng/thiếu (đổi schema qua một lần deploy, sửa tay, ghi bị gián
     đoạn) nên kích hoạt đăng nhập mới thay vì một lần crash không chẩn đoán được sâu bên trong
-    Playwright."""
+    Playwright.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     if not isinstance(state, dict) or not isinstance(state.get("cookies"), list):
         return False
     cookie_names = {c.get("name") for c in state["cookies"] if isinstance(c, dict)}

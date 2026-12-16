@@ -42,6 +42,14 @@ _CONTENT_SELECTOR = '[role="article"], [role="feed"]'
 
 
 def find_marker(text: str) -> str | None:
+    """Tìm `marker`.
+
+    Args:
+        text: Văn bản đầu vào.
+
+    Returns:
+        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
+    """
     lowered = (text or "").lower()
     return next((marker for marker in WARNING_MARKERS if marker in lowered), None)
 
@@ -59,7 +67,11 @@ def _visible_text(page) -> str:
 
 
 def detect_warning(page) -> str | None:
-    """Câu cảnh báo tìm thấy trên trang Playwright đang mở, None khi không có."""
+    """Câu cảnh báo tìm thấy trên trang Playwright đang mở, None khi không có.
+
+    Args:
+        page: Trang đang được xử lý.
+    """
     return find_marker(_visible_text(page))
 
 

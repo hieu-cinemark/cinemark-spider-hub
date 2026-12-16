@@ -29,50 +29,62 @@ def _times(raw: str) -> list[str]:
 
 
 def cfg_daily_cap() -> int:
+    """Đọc giá trị cấu hình `daily_cap`."""
     return int(get_setting("fb_daily_request_cap"))
 
 
 def cfg_rest_until() -> str:
+    """Đọc giá trị cấu hình `rest_until`."""
     return str(get_setting("fb_cap_rest_until"))
 
 
 def cfg_periods() -> list[str]:
+    """Đọc giá trị cấu hình `periods`."""
     return _times(get_setting("fb_budget_periods"))
 
 
 def cfg_fresh_share() -> float:
+    """Đọc giá trị cấu hình `fresh_share`."""
     return float(get_setting("fb_fresh_share"))
 
 
 def cfg_hourly_cap() -> int:
+    """Đọc giá trị cấu hình `hourly_cap`."""
     return int(get_setting("fb_hourly_request_cap"))
 
 
 def cfg_threads_hourly_cap() -> int:
+    """Đọc giá trị cấu hình `threads_hourly_cap`."""
     return int(get_setting("threads_hourly_request_cap"))
 
 
 def cfg_fresh_periods() -> list[str]:
+    """Đọc giá trị cấu hình `fresh_periods`."""
     return _times(get_setting("fb_fresh_periods"))
 
 
 def cfg_deep_periods() -> list[str]:
+    """Đọc giá trị cấu hình `deep_periods`."""
     return _times(get_setting("fb_deep_periods"))
 
 
 def cfg_ramp() -> list[float]:
+    """Đọc giá trị cấu hình `ramp`."""
     return [float(x) for x in _times(get_setting("fb_new_account_ramp"))]
 
 
 def cfg_new_account_daily_cap() -> int:
+    """Đọc giá trị cấu hình `new_account_daily_cap`."""
     return int(get_setting("fb_new_account_daily_cap"))
 
 
 def cfg_restart_daily_caps() -> list[int]:
+    """Đọc giá trị cấu hình `restart_daily_caps`."""
     return [int(x) for x in _times(get_setting("fb_restart_daily_caps"))]
 
 
 def cfg_restart_idle_days() -> int:
+    """Đọc giá trị cấu hình `restart_idle_days`."""
     return int(get_setting("fb_restart_idle_days"))
 
 
@@ -155,7 +167,13 @@ def is_new_account(account: str | None) -> bool:
 
 def new_account_cap(account: str | None, cache: RedisCache | None = None, now: datetime | None = None) -> int:
     """Trần request hôm nay của một tài khoản mới khi hạn mức chung tắt; 0 = không áp (hạn mức chung đang bật - nó đã
-    nhân RAMP - hoặc tài khoản cũ, hoặc NEW_ACCOUNT_DAILY_CAP=0)."""
+    nhân RAMP - hoặc tài khoản cũ, hoặc NEW_ACCOUNT_DAILY_CAP=0).
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
+    """
     if cfg_daily_cap() > 0 or cfg_new_account_daily_cap() <= 0 or not is_new_account(account):
         return 0
     return max(1, int(cfg_new_account_daily_cap() * ramp_factor(str(account), cache, now)))
@@ -197,7 +215,13 @@ def _note_crawl_day(account: str, cache: RedisCache, now: datetime) -> None:
 
 
 def ramp_factor(account: str | None, cache: RedisCache | None = None, now: datetime | None = None) -> float:
-    """Hệ số hạn mức của tài khoản: bên thấp hơn giữa giai đoạn tài khoản mới và giai đoạn tăng dần sau khi nghỉ."""
+    """Hệ số hạn mức của tài khoản: bên thấp hơn giữa giai đoạn tài khoản mới và giai đoạn tăng dần sau khi nghỉ.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
+    """
     if not account:
         return 1.0
     cache = cache or RedisCache()
@@ -208,7 +232,13 @@ def ramp_factor(account: str | None, cache: RedisCache | None = None, now: datet
 
 
 def _new_account_factor(account: str, cache: RedisCache, now: datetime) -> float:
-    """< 1 trong len(RAMP) ngày crawl đầu của tài khoản mới, còn lại 1."""
+    """< 1 trong len(RAMP) ngày crawl đầu của tài khoản mới, còn lại 1.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        now: Thời điểm dùng làm mốc để tính toán.
+    """
     if not cfg_ramp() or account.strip().lower() not in _new_account_keys():
         return 1.0
     today = now.date()
@@ -258,11 +288,18 @@ def count_request(account: str, cache: RedisCache | None = None, share: str | No
 
 
 def count_hour_request(platform: str, account: str, cache: RedisCache | None = None) -> int:
-    """+1 request vào bộ đếm theo giờ (Threads - Facebook đếm trong count_request); trả số đã dùng giờ này."""
+    """+1 request vào bộ đếm theo giờ (Threads - Facebook đếm trong count_request); trả số đã dùng giờ này.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     return _incr(cache or RedisCache(), _hour_key(platform, account, datetime.now(_VN)), _HOUR_TTL_SECONDS)
 
 
 def _read_int(cache: RedisCache, key: str) -> int:
+    """Đọc `int`."""
     try:
         return int(cache.get(key) or 0)
     except TypeError, ValueError:
@@ -282,7 +319,11 @@ def share_hard_cap(share: str) -> int:
 
 
 def hourly_hard_cap(platform: str) -> int:
-    """Trong job: vượt mức này thì spider dừng gọn (job đã bắt đầu dưới trần được chạy nốt một chút, không quá xa)."""
+    """Trong job: vượt mức này thì spider dừng gọn (job đã bắt đầu dưới trần được chạy nốt một chút, không quá xa).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return int(hourly_cap(platform) * HARD_CAP_FACTOR)
 
 
@@ -292,6 +333,13 @@ def seconds_to_next_hour(now: datetime | None = None) -> float:
 
 
 def hour_cap_reached(platform: str, account: str | None, cache: RedisCache | None = None) -> bool:
+    """Kiểm tra số lượt đã dùng có chạm giới hạn theo giờ hay chưa.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     cap = hourly_cap(platform)
     if not account or cap <= 0:
         return False
@@ -307,7 +355,11 @@ def _period_starts(now: datetime) -> list[datetime]:
 def allowed_now(now: datetime | None = None) -> int:
     """Số request mỗi tài khoản được dùng tính tới lúc này trong ngày (cộng dồn theo buổi, xem PERIODS). Khi đã chia theo
     phần (FRESH_SHARE > 0) tổng không chia theo buổi nữa: hai phần tự mở dần theo FRESH_PERIODS / DEEP_PERIODS và trần
-    theo giờ đã rải việc ra cả ngày - chia thêm một lớp theo buổi chỉ chặn job hai lần."""
+    theo giờ đã rải việc ra cả ngày - chia thêm một lớp theo buổi chỉ chặn job hai lần.
+
+    Args:
+        now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
+    """
     if cfg_daily_cap() <= 0 or not cfg_periods() or cfg_fresh_share() > 0:
         return cfg_daily_cap()
     now = now or datetime.now(_VN)
@@ -336,6 +388,13 @@ def next_rest_end(now: datetime) -> datetime:
 
 
 def used_today(account: str, cache: RedisCache | None = None, now: datetime | None = None) -> int:
+    """Đọc số lượt tìm kiếm đã ghi nhận trong ngày.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
+    """
     now = now or datetime.now(_VN)
     try:
         return int((cache or RedisCache()).get(_key(account, now)) or 0)
@@ -346,7 +405,12 @@ def used_today(account: str, cache: RedisCache | None = None, now: datetime | No
 def ensure_budget(cache: RedisCache | None = None, account: str | None = None) -> bool:
     """False = mọi tài khoản Facebook dùng được đã hết hạn mức hôm nay -> bỏ qua job. `account` (làn Facebook,
     services/lanes.py): chỉ xét đúng tài khoản đó - hết hạn mức thì cho nghỉ, nhả khỏi làn và trả False để làn lấy
-    tài khoản khác."""
+    tài khoản khác.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     if cfg_daily_cap() <= 0:
         return _ensure_new_account_budget(cache or RedisCache(), account)
     cache = cache or RedisCache()
@@ -384,7 +448,12 @@ def ensure_budget(cache: RedisCache | None = None, account: str | None = None) -
 
 def _ensure_new_account_budget(cache: RedisCache, account: str | None) -> bool:
     """Hạn mức chung tắt: chỉ chặn tài khoản mới đã chạm new_account_cap - cho nghỉ tới REST_UNTIL sáng mai. Làn (có
-    `account`) nhận False để đổi tài khoản; đường con trỏ active nhận True vì bootstrap sẽ chọn tài khoản khác."""
+    `account`) nhận False để đổi tài khoản; đường con trỏ active nhận True vì bootstrap sẽ chọn tài khoản khác.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account: Tài khoản dùng cho thao tác.
+    """
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY)
     if not target:
         return True
@@ -439,7 +508,12 @@ def share_available(
 
 
 def record_search(cache: RedisCache | None = None, account: str | None = None) -> None:
-    """Request đã được đếm ngay trong client - ở đây chỉ log mức đã dùng sau mỗi job."""
+    """Request đã được đếm ngay trong client - ở đây chỉ log mức đã dùng sau mỗi job.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     if cfg_daily_cap() <= 0:
         return
     cache = cache or RedisCache()

@@ -12,6 +12,7 @@ from social_crawler.db.script_connect import connect
 
 
 def main() -> None:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     if len(sys.argv) != 2:
         print("Usage: python -m scripts.get_otp <row_id>")
         sys.exit(1)

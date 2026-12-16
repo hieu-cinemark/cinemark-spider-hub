@@ -22,15 +22,25 @@ class JobQueue:
     """Tên khoá của một hàng đợi + các thao tác tin cậy trên nó (xem docstring module). Không giữ kết nối: truyền `RedisCache`."""
 
     def __init__(self, key: str, processing: str | None = None) -> None:
+        """Khởi tạo `JobQueue`."""
         self.key = key
         self.processing = processing or f"{key}:processing"
 
     def claim(self, cache: RedisCache) -> tuple[str | None, Any]:
-        """(chuỗi gốc, JSON) của việc lấy được; (None, None) khi hàng đợi rỗng."""
+        """(chuỗi gốc, JSON) của việc lấy được; (None, None) khi hàng đợi rỗng.
+
+        Args:
+            cache: Bộ nhớ đệm dùng cho thao tác.
+        """
         return cache.claim_json(self.key, self.processing)
 
     def ack(self, cache: RedisCache, raw: str) -> None:
-        """Việc đã xong: xoá khỏi `processing`."""
+        """Việc đã xong: xoá khỏi `processing`.
+
+        Args:
+            cache: Bộ nhớ đệm dùng cho thao tác.
+            raw: Giá trị thô từ nguồn dữ liệu.
+        """
         cache.ack(self.processing, raw)
 
     def requeue(self, cache: RedisCache, raw: str, destination: str | None = None) -> bool:
@@ -42,5 +52,9 @@ class JobQueue:
         return cache.replace_claim(self.processing, self.key, raw, new_request)
 
     def recover(self, cache: RedisCache) -> int:
-        """Trả mọi việc còn dở ở `processing` (tiến trình trước chết giữa chừng) về `key`; trả số việc đã trả."""
+        """Trả mọi việc còn dở ở `processing` (tiến trình trước chết giữa chừng) về `key`; trả số việc đã trả.
+
+        Args:
+            cache: Bộ nhớ đệm dùng cho thao tác.
+        """
         return cache.requeue_processing(self.processing, self.key)

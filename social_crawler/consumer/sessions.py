@@ -32,7 +32,14 @@ from social_crawler.spiders.common.comet_graphql_client import is_search_recipe
 def _active_account_usable(cache: RedisCache, platform: str, account: str, active_key: str) -> bool:
     """Tài khoản mà con trỏ ACTIVE_ACCOUNT đang trỏ còn được bật (không bị tắt/checkpoint) không. Không thì xoá con
     trỏ và báo "cache không dùng được", để bước bootstrap trước crawl chọn tài khoản khoẻ khác qua next_account()
-    thay vì cứ dùng lại token cache của một tài khoản đã bị tắt."""
+    thay vì cứ dùng lại token cache của một tài khoản đã bị tắt.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account: Tài khoản dùng cho thao tác.
+        active_key: Khoá của `active`.
+    """
     from social_crawler.accounts.warmup import is_warming_key
 
     if is_account_usable(platform, account) and not is_warming_key(platform, account, cache):
@@ -52,7 +59,11 @@ def facebook_session_is_cached(account: str | None = None) -> bool:
     `account`, khi có, kiểm tra ĐÚNG tài khoản đó thay vì tài khoản nào đang active - xem
     comment trong run_comments_spider để biết vì sao một job crawl comment ghim một tài
     khoản cho cả ba lời gọi ensure_* thay vì để mỗi lời gọi tự đọc/xoay
-    ACTIVE_ACCOUNT_REDIS_KEY."""
+    ACTIVE_ACCOUNT_REDIS_KEY.
+
+    Args:
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     cache = RedisCache()
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
     if account is None and not _active_account_usable(cache, "facebook", target, ACTIVE_ACCOUNT_REDIS_KEY):
@@ -77,7 +88,11 @@ def facebook_session_is_cached(account: str | None = None) -> bool:
 def _keep_recipes_alive(account: str | None = None) -> None:
     """Gia hạn TTL các recipe (search, comment, reply) của tài khoản trước khi kiểm tra / làm mới phiên - phiên còn trong cache
     (kể cả đã quá CACHE_MAX_AGE_SECONDS) phải còn đó cho bước làm mới qua HTTP đọc lại. Trước 18/11/2026 việc này nằm ngay trong
-    facebook_session_is_cached, nên mỗi lần chỉ HỎI phiên còn không cũng gia hạn nó."""
+    facebook_session_is_cached, nên mỗi lần chỉ HỎI phiên còn không cũng gia hạn nó.
+
+    Args:
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     cache = RedisCache()
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
     if account is None and not is_account_usable("facebook", target):
@@ -96,7 +111,11 @@ def _keep_recipes_alive(account: str | None = None) -> None:
 
 def _facebook_account_available_here(account: str | None) -> bool:
     """False khi tài khoản (hoặc tài khoản active nếu không chỉ định) đang thuộc máy khác (runtime/session_owner.py): job bỏ
-    qua, tài khoản không bị đánh dấu chết. Chưa ai sở hữu thì máy này nhận luôn. Không có tài khoản cụ thể thì cho qua."""
+    qua, tài khoản không bị đánh dấu chết. Chưa ai sở hữu thì máy này nhận luôn. Không có tài khoản cụ thể thì cho qua.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+    """
     cache = RedisCache()
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
     if target == DEFAULT_ACCOUNT_KEY:
@@ -134,6 +153,7 @@ async def ensure_facebook_session(
     from social_crawler.spiders.facebook.auth.http_refresh import refresh
 
     def refresh_existing():
+        """Làm mới `existing`."""
         cache = RedisCache()
         target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
         if not is_account_usable("facebook", target):
@@ -207,7 +227,11 @@ def _facebook_comments_cache_usable(account: str | None = None) -> bool:
     bài nào, một cách âm thầm, cho tới khi lần bootstrap sau tình cờ gặp bài nhiều comment
     (đã xảy ra thật: mọi lượt crawl comment chỉ được tối đa khoảng 2 suốt nhiều giờ chính vì
     chuyện này). Kiểm tra lại ở mỗi lời gọi thay vì chỉ tin vào việc tồn tại nghĩa là một
-    cache tồi sẽ được thử lại thay vì kẹt tới khi hết TTL."""
+    cache tồi sẽ được thử lại thay vì kẹt tới khi hết TTL.
+
+    Args:
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     cache = RedisCache()
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
     comments_cache = cache.get(COMMENTS_REDIS_KEY_TMPL.format(account=target))
@@ -223,7 +247,11 @@ def _facebook_replies_cache_usable(account: str | None = None) -> bool:
     hoạt trình duyệt khác ("bấm mở reply của một comment" của replies_trigger, không phải "chỉ
     mở+sắp xếp danh sách cấp một" của comments_trigger) - đã xảy ra thật (2026-09-16): một
     lần bootstrap chỉ cho comment khiến mọi comment có reply trong một lượt crawl thật đều
-    lỗi session_expired ở đúng cache này, dù bản thân comment cấp một vẫn lấy bình thường."""
+    lỗi session_expired ở đúng cache này, dù bản thân comment cấp một vẫn lấy bình thường.
+
+    Args:
+        account: Tài khoản dùng cho thao tác (mặc định `None`).
+    """
     cache = RedisCache()
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY) or DEFAULT_ACCOUNT_KEY
     replies_cache = cache.get(REPLIES_REDIS_KEY_TMPL.format(account=target))

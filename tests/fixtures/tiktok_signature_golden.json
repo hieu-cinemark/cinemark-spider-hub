@@ -1,0 +1,73 @@
+{
+ "key_words": [
+  16909060,
+  16909061,
+  16909062,
+  16909063,
+  16909064,
+  16909065,
+  16909066,
+  16909067,
+  16909068,
+  16909069,
+  16909070,
+  16909071
+ ],
+ "cases": [
+  {
+   "name": "web_tag_page1",
+   "query": "aid=1988&app_name=tiktok_web&browser_version=146.0.0.0&challengeID=1234&count=30&cursor=0&from_page=hashtag",
+   "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+   "body": "",
+   "referer": "www.tiktok.com/tag/phimviet",
+   "timestamp": 1700000000,
+   "f8": 123456789,
+   "x_gnarly": "M8DV6/JvumPOOZ2H7Z5gQcgfAD95f0WvZv6kzVapuXnwCHPsa8epkwRw0Ls4rnWmK/6NKjoY1xuELygQgqiN6dcKx-2ptiCaUvDdLUdEQzT44de0hMTIO-U26heFre9nE8Sa4UvZxI2-2A6n/p3a25373Rb-2P1Zlw-dxLIWpZlaecpWXc3E86e8r9YuUwvnqBvP6KKS/vfsdYhVS5TB6xyss2QUCCPWa9nuad86rv5HgaSQriAH95zDlIZtuIbSukv00Ie9uZntuIbvukv09Ze9uZGtuIbEukv0tue9uZRtuIbrukv0tke9uZuXyI1z2BylQUwsWFQ4",
+   "x_dynosaur": "MJroe7TsNnE1OJlPVF0RouVfomdWVRd72FSkzXLpuY2er5U4clnzJQTqHqkMuynmHBAIx1FK7L/HmmVeSS4LH8chCiO46X6P/2/FG2csaiysjrWCsg4nvJQ00mxM92x5WfNY4LOK-yEFsJM6/pMo25bBjctmYP1w9tkxVjmu0yEF5Ypmu6raDFls/0Y89-fIB7xl3jp5RXsrGXvT35no-X4qv-PGJ4ntn/QMs9QO-GroXaf3tllKcTtxuLmyHxtCqh33intadc2tazuK5vL0gol-hrIrbkXJm-rptLCd642e8lQNh29JeNRk/xmGXTOj0ue9uZztuIb3ukv00ke9uZItuIbgukv09Ie9uZftuIbeukv0tZe9uZ/tuIb-ukv0mzErOC2FDtmVw4Carh6VXy79dlYTck0JBYwlkyyhT4r7"
+  },
+  {
+   "name": "web_search_vietnamese",
+   "query": "aid=1988&app_name=tiktok_web&keyword=phim%20vi%E1%BB%87t&count=12&cursor=0&search_source=normal_search",
+   "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+   "body": "",
+   "referer": "www.tiktok.com/search?q=phim%20vi%E1%BB%87t",
+   "timestamp": 1750000000,
+   "f8": 987654321,
+   "x_gnarly": "M8DM6/B-pJs1JA-JneF4ic02MzOLZ8W0ZvScz0gpV71OHqUfJlRWHdRZepTM-wIhIn50AELWQG7AXDSPneHR9nHcYB2struIX6-Ep5d6QVUyWKzt-QhkHeQSy4r6EBpqMzbvGzTFrZ7VWv7mkZp3jN3XR0WlGxcuFxsnfLZQ0u2ComJYSTTA4G/weQkLEyfIcVw8yqc5aa/QXmzQv5vBpKEI-ZZtuIbSukv00Ie9uZntuIbvukv09Ze9uZGtuIbEukv0tue9uZRtuIbrukv0tke9uL5jc3Pp/U0Vaha0h/5avYCl6HCWr8n5IRqta45/jx93y8GlGI19",
+   "x_dynosaur": "MJroe7ToSfE1OQlPVF0RouVfomdWVRd72FSkzXLpuY2er5U4clnzJQTCRquiHNwmHBAIx1FK7L/HmmVeSS4LH8chCiO46X6PH2/FG2csaiysjrWCsg4nvJQ00mxM92x5WfNY4LOK-yEFsJM6/pMo25bBjctmYP1w9tkxVjmu0yEF5Ypmu6raDFls/0Y89-fIH2dpFEp5RXsrGXvT35no-X4qv-PGJ4ntn/QMs9QO-GroXaf3tllKcTtxuLmyHxtCqh33intadc2tazuK5DLqCpt-A0Ip0ue9uZztuIb3ukv00ke9uZItuIbgukv09Ie9uZftuIbeukv0tZe9uZ/tuIb-ukv0wkXJm-r1tLCd642e8lQNh29JeNRkl/7uSitj6lECFJzPmMjNMk/io24kJPebPkVxF7cx26/73M3bWfxAw7rIQ5BAV4HAxu5w6x7hpu=="
+  },
+  {
+   "name": "android_comment_page1",
+   "query": "aid=1233&app_language=vi&app_name=tiktok_web&aweme_id=7670822924022074645&count=20&cursor=0&item_id=7670822924022074645",
+   "user_agent": "com.zhiliaoapp.musically/2022900000 (Linux; U; Android 13; en; SM-G991B; Build/TP1A.220624.014)",
+   "body": "",
+   "referer": "https://www.tiktok.com/@_/video/7670822924022074645",
+   "timestamp": 1712345678,
+   "f8": 4294967295,
+   "x_gnarly": "M8DA6/B-3Jd1HXtEgSFnIY7mzddV7Ua4vTbV6snR6lzNCDDtOsgFcBx7uCdNsaNeq/wI/joWqT/PYfHNGKBp6edHYyjjr70bhvpldzMf9EBkmfkCpbD9cwIbukv00Ze9uZAtuIbUukv09ue9uZWtuIbDukv09ke9uZktuIb6ukv0tIe9uZwtuI3SlfqlPKKqXJNf22TO99YNyj6kCL9S42piN4eqYni/KPeVdqc/-OUUL7psEd-hWAeco2WzVg40qPbP-BFu/7wN3cnyEswftyK5TZtIPSlWa9n0qyYuTYQIdGwFejCyuQ6slC8uKSTe4Pd4FMesWlK1",
+   "x_dynosaur": "MJroe7ToSeE1OQlPVF0RouVfomdWVRd72FSkzXLpuY2er5U4clnzJQTqrqkFxIfmHBAIx1FK7L/HmmVeSS4LH8chCiO46X6PP1AQfq6PRGysjrWCsg4nvJQ00mxM92x5WfNY4LOK-yEFsJM6/pMo25bBjctmYP1w9tkxVjmu0yEF5Ypmu6raDFls/0Y89-fIC/dC/Tp5RXsrGXvT35no-z9fx3TGJ4ntn/QMs9QO0ue9uZztuIb3ukv00ke9uZItuIbgukv09Ie9uZftuIbeukv0tZe9uZ/tuIb-ukv0-GroXaf3tllKcTtxuLmyHxtCqh33intadc2tazuKF/40UolPhrIpb/dHVwhEv3blRngzkWlVxWaYONWjse9RM7llGpK1HDne4pvrYrG50jS/1Jm/fP98BSBMImIT89MSjMxo8cM1L2comTHo5Xs/fIjTuXz="
+  },
+  {
+   "name": "empty_query_zero_ts",
+   "query": "",
+   "user_agent": "UA",
+   "body": "",
+   "referer": "www.tiktok.com/",
+   "timestamp": 1,
+   "f8": 0,
+   "x_gnarly": "M8DT6/B-pQ-1Ok1cZXKil6CTLwlWZ8WtMGSxAXN1DlvwRDtMw0epkwkH0sdpu-kYlTfsFAe01GCmZD7PvoBNzfj//PBupE7CM/dELbJGH5XsBeb8pIr9PnK00f7XtKpgDV8nwbKosX8qaj6iICr9B89MQRRBGf9vlqMviLVC94X9L7bmvrgvPHAeemNkgPvW8yV5-EMSFc/MdYvE3WrLyxCMpl2xj1lLfUYpwKouh/Jqg6fF6jqW9Qn9lCCvyZJX4KhRQuZtuIbSukv00Ie9uZntuIbvukv09Ze9uZGtuIbEukv0tue9uZRtuIbrukv0tke9us/=",
+   "x_dynosaur": "MJroe7gVNnE1O9lPVF0RouVfomdWVRd72FSkzXLpuY2er5U4clnzJQTqkjZrxIwmHBAIx1FK7L/HmmVeSS4LH8chCiO4-Orha4UaT3JGKKwgmMbCpFi9cN6dFJ7MtAcqMYPDpabqrZ0KWvddPd8Ff5p2zET6s9x5RuZtuIbSukv00Ie9uZntuIbvukv09Ze9uZGtuIbEukv0tue9uZRtuIbrukv0tke9uXX79106btUtlIYEO7rK5jAeIZdY/YZW8VBURUB5CY/Zm4xuUwbGrouRcdgcumfyx5kC2BC/uLfclzH6YmJ90mIJyS7k5jZjnUD3yQwlqYv7DxZKC4mpcKnRP/tYnDZjH7cAkLbjy1L2zrIU2TFN/QWmVUcMMdEAdTqs-CNrBXuK6I=="
+  },
+  {
+   "name": "non_ascii_ua_and_body",
+   "query": "q=%C4%91%C3%A2y",
+   "user_agent": "Tiếng Việt UA ✓",
+   "body": "{\"a\":1}",
+   "referer": "https://www.tiktok.com/tag/xyz",
+   "timestamp": 1600000000,
+   "f8": 2147483647,
+   "x_gnarly": "M8Ds6/J-3cF/Jk2HU19Kic8fAEGTyiArZv6kz0SpuvIdCpE1cOeNcy4T6Fh3s-wBQHusNY0L2afEMKoHggcWLePHx-2Lp6Sb9AUDss5eQzUW8-Z9A2DF8hJFoKg1-nMm7z/EqRErtX7qWv6hIIFtGUcjiWkRBamu8n-dY20UrTov1ImTE7dCPS2500YZVgWMGD6fTDJ-f/IWMrnqv5eGpyBChuOjBFPM/QzUwK7KtTKoViI3u6wnr8nbukv00Ze9uZAtuIbUukv09ue9uZWtuIbDukv09ke9uZktuIb6ukv0tIe9uZwtuIb5IRqta45cjx93yNnlGI2t",
+   "x_dynosaur": "MJroe7OoNnE1OJlPVF0RouVfomdWVRd72FSkzXLpuY2er5U4clnzJQTCRGuMPIfmHBAIx1FK7L/HmmVeSS4LH8chCiO46Xrt/2/FG2wbukv00Ze9uZAtuIbUukv09ue9uZWtuIbDukv09ke9uZktuIb6ukv0tIe9uZwtuI3saiysjrWCsg4nvJQ00mxM92x5WfNY4LOK-yEFsJM6/pMo253sWZGvYP1w9tkxVjmu0yEF5Ypmu6raDFls/0Y89-fIK3c7YEp5RXsrGXvT35no-h/lPGtGJ4ntn/QMs9QO-GroXaf3tllKcTtxuLmyHxtCqh33intadc2tazuKF/SSRokOz0I3PPPHVwhESpblRngzkWlVxWaYONWjsrawjyr5gVgpbpxDEy7xETi1xWi8M9FjG7FugrmMj4wUsOf="
+  }
+ ]
+}

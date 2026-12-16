@@ -57,34 +57,42 @@ def active_workers() -> int:
 
 # #10 vẫn bị chặn sau hơn 40 phút trong lần đo 03/11/2026.
 def cfg_block_strikes() -> int:
+    """Đọc giá trị cấu hình `block_strikes`."""
     return int(get_setting("fb_public_pages_block_strikes"))
 
 
 def cfg_cooldown_minutes() -> int:
+    """Đọc giá trị cấu hình `cooldown_minutes`."""
     return int(get_setting("fb_public_pages_cooldown_minutes"))
 
 
 def cfg_max_pages() -> int:
+    """Đọc giá trị cấu hình `max_pages`."""
     return int(get_setting("fb_public_pages_max_pages"))
 
 
 def cfg_since_days() -> int:
+    """Đọc giá trị cấu hình `since_days`."""
     return int(get_setting("fb_public_pages_since_days"))
 
 
 def cfg_ip_check_seconds() -> int:
+    """Đọc giá trị cấu hình `ip_check_seconds`."""
     return int(get_setting("fb_public_pages_ip_check_seconds"))
 
 
 def cfg_base_interval_seconds() -> float:
+    """Đọc giá trị cấu hình `base_interval_seconds`."""
     return float(get_setting("fb_public_pages_request_interval"))
 
 
 def cfg_max_pace() -> int:
+    """Đọc giá trị cấu hình `max_pace`."""
     return int(get_setting("fb_public_pages_max_pace"))
 
 
 def cfg_min_rest_seconds() -> int:
+    """Đọc giá trị cấu hình `min_rest_seconds`."""
     return int(get_setting("fb_public_pages_min_rest_seconds"))
 
 
@@ -140,7 +148,12 @@ def _exit_ip(proxy: ProxyRow) -> str | None:
 
 
 def _released_by_new_ip(cache: RedisCache, proxy: ProxyRow) -> bool:
-    """Tối đa một lần đo mỗi IP_CHECK_SECONDS cho mỗi proxy. Lúc chặn không đo được IP thì lần đo này làm mốc."""
+    """Tối đa một lần đo mỗi IP_CHECK_SECONDS cho mỗi proxy. Lúc chặn không đo được IP thì lần đo này làm mốc.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        proxy: Địa chỉ proxy dùng cho kết nối.
+    """
     proxy_id = proxy["id"]
     if not cache.set_nx(IP_CHECK_KEY_TMPL.format(proxy_id=proxy_id), 1, ttl_seconds=cfg_ip_check_seconds()):
         return False
@@ -167,6 +180,14 @@ def _remember_blocked_ip(cache: RedisCache, proxy_id: int, ip: str) -> None:
 
 
 def _pick_proxy(cache: RedisCache) -> ProxyRow | None:
+    """Chọn proxy.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     usable = {p["id"]: p for p in list_public_page_proxies()}
     _known_ids.clear()
     _known_ids.update(usable)
@@ -185,7 +206,14 @@ def has_running_jobs() -> bool:
 
 
 def should_pause_filler(cache: RedisCache) -> bool:
-    """Chỉ dừng nạp hàng đợi khi hết proxy thật: proxy đang chạy job hoặc đang giữ khoảng cách giữa hai page thì sắp rảnh."""
+    """Chỉ dừng nạp hàng đợi khi hết proxy thật: proxy đang chạy job hoặc đang giữ khoảng cách giữa hai page thì sắp rảnh.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     gated = any(cache.get(HTML_GATE_KEY_TMPL.format(proxy_id=proxy_id)) for proxy_id in _known_ids)
     return not has_running_jobs() and not gated
 
@@ -262,6 +290,7 @@ async def _publish_new_posts(
 ) -> int:
     # dedupe=false (quét lại page phim đang chiếu, cinemark-api watch_pages.py, 10/11/2026): gửi lại cả bài đã thấy để ingest
     # cập nhật số tương tác.
+    """Phát hành `new_posts`."""
     resend = str(request.get("dedupe", "true")).lower() == "false"
     fresh = posts if resend else [p for p in posts if not cache.get(f"{SEEN_POSTS_KEY}:{p['post_id']}")]
     if not fresh:
@@ -299,6 +328,7 @@ async def _publish_new_posts(
 
 
 async def run_public_page(request: dict[str, Any], *, bypass_drain: bool = False) -> None:
+    """Chạy `public_page`."""
     url = request.get("page_url")
     if not url:
         raise CrawlJobFailed("public_page request missing page_url")
@@ -334,6 +364,16 @@ async def run_public_page(request: dict[str, Any], *, bypass_drain: bool = False
 async def _crawl_page(
     cache: RedisCache, request: dict[str, Any], url: str, proxy: ProxyRow, max_pages: int, since_days: int
 ) -> None:
+    """Thu thập trang.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        request: Yêu cầu cần xử lý.
+        url: Địa chỉ URL cần xử lý.
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        max_pages: Số trang tối đa cần xử lý.
+        since_days: Số ngày tính lùi từ thời điểm hiện tại.
+    """
     run_id = request.get("run_id")
     running_key = RUNNING_KEY_TMPL.format(proxy_id=proxy["id"])
     cache.set(

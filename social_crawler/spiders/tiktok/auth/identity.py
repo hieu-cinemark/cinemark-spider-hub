@@ -40,7 +40,11 @@ def odin_from_multi_sids(cookie: str | None) -> str | None:
 
 
 def parse_browser_export(raw: str) -> tuple[str, tuple[str, str] | None]:
-    """Header Cookie cộng device_id/odinId khi bản dán là cURL của Chrome."""
+    """Header Cookie cộng device_id/odinId khi bản dán là cURL của Chrome.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     text = (raw or "").strip()
     url = _quoted_cli_arg(text, "--url")
     if url is None:
@@ -57,7 +61,11 @@ def parse_browser_export(raw: str) -> tuple[str, tuple[str, str] | None]:
 
 def is_trusted_device_id(value: str | None) -> bool:
     """device_id/odinId của TikTok web là chuỗi số dài. account_id dạng email còn sót từ trước khi
-    bắt danh tính thì không được tin."""
+    bắt danh tính thì không được tin.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     text = (value or "").strip()
     return text.isdigit() and len(text) >= 10
 

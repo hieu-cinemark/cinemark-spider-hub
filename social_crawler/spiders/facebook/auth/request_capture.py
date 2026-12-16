@@ -123,7 +123,11 @@ def synthesize_comments_pagination(
 
 
 def _variables(request: Request) -> dict:
-    """`variables` GraphQL của một request bắt được ({} nếu không có hoặc không phải JSON)."""
+    """`variables` GraphQL của một request bắt được ({} nếu không có hoặc không phải JSON).
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     body = dict(parse_qsl(request.post_data or "", keep_blank_values=True))
     try:
         variables = json.loads(body.get("variables") or "{}")
@@ -141,6 +145,7 @@ def name_requests(requests_seen: list[Request]) -> list[tuple[Request, str]]:
 
 
 def pick_initial_request(named: list[tuple[Request, str]]) -> Request:
+    """Chọn `initial_request`."""
     if not named:
         raise RuntimeError(
             "Did not capture any GraphQL request while typing the search query. "
@@ -190,7 +195,11 @@ def pick_last_initial_request(named: list[tuple[Request, str]]) -> Request:
 def _pick_paginated(named: list[tuple[Request, str]], require: str | None = None) -> Request | None:
     """Tìm query dùng cho các trang tiếp theo (tên chứa "paginated" hoặc "pagination" - các bản
     deploy Facebook không nhất quán dùng cách viết nào), có thể yêu cầu thêm một từ khoá khác
-    (ví dụ "comment") để phân biệt với query phân trang của tính năng khác."""
+    (ví dụ "comment") để phân biệt với query phân trang của tính năng khác.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     for request, name in named:
         lname = name.lower()
         if ("paginated" in lname or "pagination" in lname) and (require is None or require in lname):
@@ -199,6 +208,11 @@ def _pick_paginated(named: list[tuple[Request, str]], require: str | None = None
 
 
 def pick_paginated_request(named: list[tuple[Request, str]]) -> Request | None:
+    """Chọn `paginated_request`.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     return _pick_paginated(named)
 
 
@@ -249,6 +263,11 @@ def pick_comments_request(named: list[tuple[Request, str]]) -> Request:
 
 
 def pick_paginated_comments_request(named: list[tuple[Request, str]]) -> Request | None:
+    """Chọn `paginated_comments_request`.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     return _pick_paginated(named, require="comment")
 
 

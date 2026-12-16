@@ -56,8 +56,8 @@ from social_crawler.spiders.threads.features.profiles.extract import ProfileQuer
 logger = get_logger(__name__)
 
 _NETWORK_HINT = (
-    "check connectivity to the platform_proxies row for platform='threads' - "
-    "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help."
+    "Kiểm tra kết nối tới dòng platform_proxies của nền tảng 'threads' - "
+    "đây là lỗi proxy/mạng, không phải phiên hết hạn, chạy lại bootstrap.py sẽ không giúp ích."
 )
 
 
@@ -153,6 +153,7 @@ def run(max_profiles: int = PROFILE_MAX_PER_RUN) -> int:
 
 
 def main() -> None:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--max", type=int, default=PROFILE_MAX_PER_RUN, help="Tối đa số handle mỗi lượt.")
     parser.add_argument("--username", help="Hỏi đúng một handle và in kết quả (không đọc/ghi hàng đợi).")

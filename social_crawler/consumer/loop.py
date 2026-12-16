@@ -155,7 +155,12 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
     Trả về True khi _run_platform_consumer nên ngừng thử lại (KeyboardInterrupt có chủ đích;
     CancelledError thì được lan ra, không xử lý, vì đó là chỗ gọi bên ngoài - run(), hoặc lúc
     tắt - đang chủ động dừng task này), False khi kết thúc vì một KafkaError đáng thử lại với
-    consumer mới (xem _run_platform_consumer)."""
+    consumer mới (xem _run_platform_consumer).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        group_id: Mã định danh của `group`.
+    """
     request_topic = FACEBOOK_PUBLIC_COMMENTS_TOPIC if platform == "facebook_public" else CRAWL_REQUESTS_TOPIC
     consumer = AIOKafkaConsumer(
         request_topic,
@@ -349,7 +354,13 @@ async def _run_platform_consumer(platform: str, group_id: str, lane: int | None 
     _CONSUMER_RESTART_*). Chỉ trả về - trao quyền lại cho run(), nơi áp phản ứng nặng hơn đó -
     sau một lần dừng có chủ đích (True) hoặc sau _CONSUMER_RESTART_MAX_ATTEMPTS lần khởi
     động lại trong _CONSUMER_RESTART_WINDOW_SECONDS mà không có trọn một khoảng chạy sạch ở
-    giữa."""
+    giữa.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        group_id: Mã định danh của `group`.
+        lane: Luồng xử lý được chọn (mặc định `None`).
+    """
     # contextvar riêng của task này - job trong làn Facebook dùng đúng tài khoản của làn. Chỉ đặt worker_lane cho các nền tảng khác.
     lanes.set_current_lane(lane if platform == "facebook" else None)
     lanes.set_worker_lane(lane)
@@ -471,4 +482,4 @@ async def run() -> None:
         logger.info("crawl_request_consumer_stopped", platform=platform)
         return
     logger.error("platform_consumer_stopped", platform=platform, error=exc)
-    raise RuntimeError(f"{platform} consumer loop stopped unexpectedly") from exc
+    raise RuntimeError(f"Vòng lặp nhận tác vụ của {platform} đã dừng đột ngột") from exc

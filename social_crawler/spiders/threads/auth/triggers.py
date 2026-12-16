@@ -29,7 +29,11 @@ def dismiss_cookie_banner(page, timeout_ms: int = 3000) -> None:
 
 def search_trigger(query: str):
     """Trả hàm `trigger(page)` cho bootstrap tìm kiếm Threads: mở trang `/search`, gõ từ khoá như người thật, bấm
-    Enter rồi chọn tab "Gần đây" (Recent / Mới nhất) để request tìm kiếm bắn ra theo thứ tự mới nhất."""
+    Enter rồi chọn tab "Gần đây" (Recent / Mới nhất) để request tìm kiếm bắn ra theo thứ tự mới nhất.
+
+    Args:
+        query: Chuỗi truy vấn.
+    """
 
     def trigger(page):
         # Vào trang tìm kiếm trơn và gõ vào ô tìm kiếm (thay vì link thẳng tới /search?q=...) - đã
@@ -77,7 +81,11 @@ def comments_trigger(post_url: str):
     """Mở permalink của một bài và cuộn qua các reply của nó - khác bài video của Facebook, reply
     của một bài Threads render ngay trên cùng trang, không cần bước "mở comment"/sắp xếp riêng
     (cần xác nhận/chỉnh lại với một lần bắt thật, giống comments_trigger của Facebook đã phải
-    lặp lại với giao diện thật trước đây)."""
+    lặp lại với giao diện thật trước đây).
+
+    Args:
+        post_url: Địa chỉ URL của bài viết.
+    """
 
     def trigger(page):
         page.goto(post_url, wait_until="domcontentloaded")

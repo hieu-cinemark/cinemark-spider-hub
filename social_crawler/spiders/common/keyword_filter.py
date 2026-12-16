@@ -46,6 +46,12 @@ def keyword_parts(keyword: str) -> list[str]:
 
 
 def mentions_keyword(text: str | None, keyword: str | None) -> bool:
+    """Kiểm tra nội dung bài có nhắc đến từ khoá cần theo dõi.
+
+    Args:
+        text: Văn bản đầu vào.
+        keyword: Từ khoá cần xử lý.
+    """
     if not text or not keyword:
         return False
     haystack = fold(text)
@@ -57,6 +63,7 @@ class OffTopicGuard:
     """Đếm bài khớp / lạc đề của một lượt tìm kiếm và báo khi nên dừng từ khoá."""
 
     def __init__(self, keyword: str, match_terms: str | list[str] | None = None) -> None:
+        """Khởi tạo `OffTopicGuard`."""
         self.keyword = keyword
         # Tên phim (JSON list từ crawl request, hoặc list): bài nhắc một trong các tên này cũng được giữ.
         if isinstance(match_terms, str):
@@ -72,6 +79,11 @@ class OffTopicGuard:
         self._streak = 0
 
     def keep(self, text: str | None) -> bool:
+        """Quyết định giữ hay loại một kết quả dựa vào bộ lọc từ khoá.
+
+        Args:
+            text: Văn bản đầu vào.
+        """
         ok = mentions_keyword(text, self.keyword) or (
             bool(text) and any(title in _alnum(text) for title in self.titles)
         )
@@ -101,6 +113,7 @@ YIELD_TTL_SECONDS = 14 * 24 * 3600
 
 
 def save_yield(cache, keyword_id: str | None, guard: OffTopicGuard) -> None:
+    """Lưu `yield`."""
     if cache is None or not keyword_id or not (guard.matched or guard.dropped):
         return
     for kind, amount in (("matched", guard.matched), ("dropped", guard.dropped)):

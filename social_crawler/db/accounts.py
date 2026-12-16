@@ -17,11 +17,20 @@ Account = dict[str, str]
 
 
 def nurture_only_accounts(platform: str) -> dict[str, str | None]:
-    """account_id -> email của các tài khoản đang bật được đánh dấu chỉ nuôi."""
+    """account_id -> email của các tài khoản đang bật được đánh dấu chỉ nuôi.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.nurture_only_accounts(platform)
 
 
 def account_dict(row: dict[str, Any]) -> Account:
+    """Chuyển bản ghi tài khoản sang dictionary dùng khi chọn phiên.
+
+    Args:
+        row: Một bản ghi nguồn.
+    """
     return {
         "id": row["account_id"],
         "password": row["password"],
@@ -46,7 +55,11 @@ def get_accounts(platform: str) -> list[Account]:
     gắn 'checkpoint' (lỗi nặng - những tài khoản đó vốn cũng đã enabled=false, nhưng kiểm
     tra status rõ ràng để ghi lại lý do, thay vì chỉ dựa vào enabled). Sắp theo dùng lâu
     nhất chưa dùng lại trước (NULL - chưa dùng bao giờ - đứng đầu) để pool chỉ cần lấy
-    accounts[0] thay vì cần bộ đếm xoay vòng riêng."""
+    accounts[0] thay vì cần bộ đếm xoay vòng riêng.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.get_accounts(platform)
 
 
@@ -55,7 +68,11 @@ def is_account_usable(platform: str, account_key: str, *, allow_default: bool = 
     Redis không tiếp tục được dùng sau khi tài khoản đã bị tắt (2026-10-07: Threads dùng lại malanalaxx sau checkpoint
     14 lần liên tiếp vì token cache của nó vẫn còn). Slot "default" (không có dòng) chỉ
     dùng được khi allow_default=True (luồng đăng nhập tay); tài khoản không còn dòng nào (đã xoá) là False. DB lỗi cũng là False
-    (đóng cửa, có log) - không để một lần đọc lỗi làm lọt tài khoản chưa kiểm tra pool."""
+    (đóng cửa, có log) - không để một lần đọc lỗi làm lọt tài khoản chưa kiểm tra pool.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     return d1_pool.is_account_usable(platform, (account_key or "").strip().lower(), allow_default=allow_default)
 
 
@@ -72,7 +89,12 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[Account]:
 
     "dead" chỉ tính khi dòng không đổi gì sau lần kiểm tra đó (24/10/2026): dán cookie mới trên dashboard chỉ ghi cột
     cookie (updated_at mới) mà không xoá last_check_status, nên tài khoản đã cứu vẫn bị làn / nuôi / auto-login coi là
-    chết."""
+    chết.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        status: Trạng thái cần xử lý.
+    """
     return d1_pool.get_accounts_by_check_status(platform, status)
 
 
@@ -93,7 +115,11 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str] = frozenset(
 
 
 def count_enabled_accounts_without_pool(platform: str) -> int:
-    """Số tài khoản đang bật nhưng chưa có pool - những tài khoản này không bao giờ được chọn để chạy."""
+    """Số tài khoản đang bật nhưng chưa có pool - những tài khoản này không bao giờ được chọn để chạy.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.count_enabled_accounts_without_pool(platform)
 
 
@@ -106,7 +132,15 @@ def get_account_by_row_id(platform: str, row_id: int) -> Account | None:
     """Cùng dạng với các dòng của get_accounts(), nhưng là một dòng theo khoá chính dạng số bất
     kể enabled - dùng bởi tiktok/auth/bootstrap.py để nhắm một tài khoản cụ thể cho việc
     làm mới danh tính bằng tay, vốn vẫn phải chạy được với một tài khoản đã bị tắt sau khi
-    odin_id của nó bị cũ."""
+    odin_id của nó bị cũ.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        row_id: Mã định danh của bản ghi.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     return d1_pool.get_account_by_row_id(platform, row_id)
 
 
@@ -132,7 +166,11 @@ def session_setup_blocked(platform: str, key: str) -> bool:
 def get_account_by_key(platform: str, key: str) -> Account | None:
     """Tra một dòng platform_accounts theo email hoặc account_id, kể cả dòng bị tắt/checkpoint.
     Restore trên dashboard và refresh có ghim --account cần cookie/session đã lưu kể cả khi
-    pool sẽ không giao dòng đó ra cho một lượt crawl bình thường."""
+    pool sẽ không giao dòng đó ra cho một lượt crawl bình thường.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     needle = (key or "").strip()
     return d1_pool.get_account_by_key(platform, needle) if needle else None
 
@@ -141,7 +179,11 @@ def get_account_pk(platform: str, key: str) -> int | None:
     """platform_accounts.id dạng số cho email hoặc account_id, kể cả dòng bị tắt/checkpoint.
     Import cookie / restore của TikTok ghim một dòng theo cách này vì các lần ghi danh tính
     (update_tiktok_identity) dùng khoá chính, không dùng cột account_id (bị bootstrap ghi đè
-    bằng device_id)."""
+    bằng device_id).
+
+    Returns:
+        Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
+    """
     needle = (key or "").strip()
     return d1_pool.get_account_pk(platform, needle) if needle else None
 
@@ -182,7 +224,12 @@ def reactivate_account(platform: str, account_id: str) -> None:
     token GraphQL với session còn sống. Khác với record_account_outcome(success=True), vốn
     không bật lại enabled - một dòng khoẻ do người tắt nên giữ tắt cho tới khi có người bật,
     nhưng một checkpoint mà cookie đã lưu vừa chứng minh là sai thì không nên giữ ở trạng
-    thái kết thúc."""
+    thái kết thúc.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_id: Mã định danh tài khoản.
+    """
     found = d1_pool.reactivate_account(platform, account_id)
     if found is None:
         return
@@ -291,5 +338,12 @@ def has_enabled_accounts(platform: str) -> bool:
     cooldown/checkpoint hiện tại - cho services/pool.acquire_account phân biệt "nền tảng này
     hoàn toàn chưa cấu hình tài khoản nào" (bình thường - quay về slot tay/mặc định) với "đã
     cấu hình tài khoản nhưng tất cả hiện đều bị checkpoint hoặc đang cooldown" (sự cố thật
-    đáng cảnh báo)."""
+    đáng cảnh báo).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     return d1_pool.has_enabled_accounts(platform)

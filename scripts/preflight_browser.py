@@ -17,6 +17,7 @@ from social_crawler.spiders.facebook.auth.browser_interaction import launch_chro
 
 
 def main() -> int:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     with sync_playwright() as pw:
         browser = launch_chromium(pw, headless=True)
         try:

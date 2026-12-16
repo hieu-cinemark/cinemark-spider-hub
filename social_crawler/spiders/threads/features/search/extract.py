@@ -56,7 +56,11 @@ def _media_url(media: dict[str, Any]) -> str | None:
 
 
 def _extract_quoted_post(media: dict[str, Any]) -> dict[str, Any] | None:
-    """Trích dẫn/repost-kèm-text của Threads nằm ở text_post_app_info.share_info."""
+    """Trích dẫn/repost-kèm-text của Threads nằm ở text_post_app_info.share_info.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     share_info = get_path(media, "text_post_app_info", "share_info") or {}
     nested = share_info.get("quoted_post") or share_info.get("reposted_post")
     if not isinstance(nested, dict) or not nested:
@@ -74,6 +78,7 @@ def _extract_quoted_post(media: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def extract_post(media: dict[str, Any]) -> dict[str, Any]:
+    """Trích xuất bài viết."""
     user = media.get("user") or {}
     app_info = media.get("text_post_app_info") or {}
     tag_header = app_info.get("tag_header") or {}
@@ -107,7 +112,11 @@ def extract_response(response: dict[str, Any]) -> list[dict[str, Any]]:
     """Trích bài từ một response tìm kiếm thô, khử trùng theo id. Cùng một id có thể xuất hiện
     nhiều lần ở các độ sâu mở rộng khác nhau (một tham chiếu trơn cạnh một node đầy đủ) - giữ
     bản nào có nhiều trường nhất, cùng lý do như extract_response trong
-    facebook/features/search/extract.py."""
+    facebook/features/search/extract.py.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     richest_by_id: dict[str, dict[str, Any]] = {}
     for node in iter_post_nodes(response):
         post_id = node.get("pk")

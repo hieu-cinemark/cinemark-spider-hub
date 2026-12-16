@@ -53,7 +53,11 @@ logger = get_logger(__name__)
 
 def ping_proxy(proxy: proxies.ProxyRow) -> bool:
     """True nếu một request thực sự nhận được response qua proxy này - xem docstring module để
-    biết vì sao bản thân status code không quan trọng."""
+    biết vì sao bản thân status code không quan trọng.
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+    """
     proxy_url = build_proxy_url(proxy)
     try:
         curl_requests.get(
@@ -73,6 +77,7 @@ def _streak_key(proxy_url: str) -> str:
 
 
 def _record_outcome(redis_cache: RedisCache, proxy: proxies.ProxyRow, *, ok: bool) -> int:
+    """Ghi nhận `outcome`."""
     key = _streak_key(proxy["url"])
     proxies.record_proxy_outcome(proxy["platform"], proxy["url"], success=ok)
     if ok:
@@ -84,6 +89,7 @@ def _record_outcome(redis_cache: RedisCache, proxy: proxies.ProxyRow, *, ok: boo
 
 
 def run() -> None:
+    """Chạy lượt kiểm tra sức khoẻ proxy và ghi nhận kết quả."""
     redis_cache = RedisCache()
 
     # Khử trùng theo id dòng (cùng một IP có thể nằm ở nhiều dòng của các nền tảng khác nhau).
@@ -115,8 +121,8 @@ def run() -> None:
             proxy_url=proxy["url"],
             platform=proxy["platform"],
             consecutive_failures=streak,
-            hint="connectivity probe got no response through this proxy - the proxy server itself "
-            "may be down, not just rate-limited by a target platform",
+            hint="Không nhận được phản hồi qua proxy này - có thể bản thân máy chủ proxy đang sập, "
+            "không phải bị nền tảng giới hạn tốc độ.",
         )
 
 

@@ -79,7 +79,11 @@ def extract_replies_from_text_feed(response: dict[str, Any]) -> list[dict[str, A
     Mỗi mục reply_threads[] là một chuỗi: item 0 là reply trực tiếp vào bài, các item sau là
     reply lồng đã được inline. parent_reply_id là item trước đó (hoặc parent_reply_id rõ ràng
     trên payload), không bao giờ là id bài gốc - giao diện nối comment với comment, không nối
-    với bài."""
+    với bài.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     root_id = _root_post_id(response)
     replies: list[dict[str, Any]] = []
     for thread in response.get("reply_threads") or []:
@@ -143,7 +147,11 @@ def find_text_feed_page_info(response: dict[str, Any]) -> dict[str, Any]:
     `downwards_thread_will_continue` là một tín hiệu khác: *chuỗi* reply cuối còn item lồng để
     mở rộng không. Bài thật có 200 reply gửi cờ đó là false ở mọi trang trong khi vẫn trả token
     downwards không rỗng; coi cờ đó là dừng đã khiến chỉ lấy được trang 1. Dừng khi cursor
-    rỗng."""
+    rỗng.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     tokens = response.get("paging_tokens") if isinstance(response.get("paging_tokens"), dict) else {}
     cursor = (
         tokens.get("downward")

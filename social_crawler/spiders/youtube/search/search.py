@@ -14,6 +14,7 @@ from ..shared.parsers import extract_continuation_token, get_continuation_items,
 
 
 def extract_video_items(items: list[dict]) -> list[dict]:
+    """Trích xuất `video_items`."""
     results = []
     for item in items:
         if "richItemRenderer" in item:

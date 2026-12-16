@@ -45,7 +45,6 @@ _configured = False
 _ERROR_MAX_CHARS = 300
 
 _TELEGRAM_AUTO_LEVELS = ("warning", "error", "critical")
-_STATUS_BY_LEVEL = {"critical": "FAILED", "error": "FAILED", "warning": "WARNING", "debug": "DEBUG"}
 _TELEGRAM_SERVICE_MODULE = "social_crawler.clients.telegram"
 
 # Một worker nền duy nhất (không phải mỗi event log một OS thread mới) xả hàng đợi này -
@@ -58,23 +57,26 @@ _telegram_worker_lock = threading.Lock()
 
 
 def _telegram_worker() -> None:
+    """Gửi lần lượt các cảnh báo Telegram từ hàng đợi của tiến trình."""
     from social_crawler.clients.telegram import send_telegram_message
 
     while True:
         text = _telegram_queue.get()
         try:
             send_telegram_message(text)
-        except Exception as exc:  # noqa: BLE001 - xem comment bên dưới: không gì được thoát khỏi worker này
-            # Không gọi logger.* ở đây được - worker này chuyển mọi dòng log
-            # warning/error/telegram=True trong cả hệ thống, nên đưa lỗi của chính nó quay lại cùng
-            # pipeline đó có nguy cơ đệ quy vào chính hàng đợi đang xả. Một bug ở đây (bất cứ thứ gì
-            # send_telegram_message chưa tự bắt, ví dụ payload text thật sự sai định dạng) nếu không
-            # sẽ âm thầm tắt mọi cảnh báo Telegram mà không để lại dấu vết nào ở đâu, kể cả stdout -
-            # print là kênh duy nhất không thể vòng lại vào đây.
-            print(f"telegram_worker_crashed error={exc!r} text={text[:200]!r}")
+        except Exception as exc:  # noqa: BLE001
+            # Ghi thẳng ra stderr để sự cố gửi tin không được đưa lại vào hàng đợi.
+            print(
+                f"telegram_worker_crashed  ·  Không gửi được cảnh báo Telegram  "
+                f"error_type={type(exc).__name__} error={_clean_log_value(exc)!r}",
+                file=sys.stderr,
+            )
+        finally:
+            _telegram_queue.task_done()
 
 
 def _ensure_telegram_worker() -> None:
+    """Khởi động luồng gửi Telegram một lần cho cả tiến trình."""
     global _telegram_worker_started
     if _telegram_worker_started:
         return
@@ -86,6 +88,14 @@ def _ensure_telegram_worker() -> None:
 
 
 def _platform(module_name: str) -> str:
+    """Suy ra nền tảng từ tên module phát sinh log.
+
+    Args:
+        module_name: Tên module Python đầy đủ.
+
+    Returns:
+        Thành phần sau `spiders` hoặc `system` cho module dùng chung.
+    """
     parts = module_name.split(".")
     if "spiders" in parts:
         idx = parts.index("spiders")
@@ -133,41 +143,80 @@ def _add_vietnamese_message(_logger, _method_name, event_dict):
 
 
 def _inline_message_for_console(_logger, _method_name, event_dict):
-    """Console: đưa câu tiếng Việt ngay sau mã sự kiện (`ma_su_kien  Câu tiếng Việt  key=value`). Token đầu vẫn là mã sự kiện nên
-    trình đọc log của dashboard (logParser) và các bộ lọc theo tên sự kiện chạy như cũ."""
+    """Giữ mã sự kiện ở đầu dòng để bộ đọc nhật ký nhận diện được."""
     msg = event_dict.pop("msg", None)
     event = event_dict.get("event")
     if msg and msg != event:
-        event_dict["event"] = f"{event}  {msg}"
+        event_dict["event"] = f"{event}  ·  {msg}"
     return event_dict
+
+
+_SECRET_QUERY_RE = re.compile(r"([?&](?:key|token|api_key|access_token)=)[^&\s'\"]+", re.IGNORECASE)
+_MDN_HELP_RE = re.compile(r"\s*For more information check:\s*https?://\S+", re.IGNORECASE)
+
+
+def _clean_log_value(value: object) -> str:
+    """Rút gọn văn bản chẩn đoán của cảnh báo Telegram.
+
+    Args:
+        value: Giá trị ghi trong trường log.
+
+    Returns:
+        Chuỗi một dòng đã che các tham số bí mật đã biết.
+    """
+    text = _MDN_HELP_RE.sub("", str(value))
+    text = _SECRET_QUERY_RE.sub(r"\1***", text)
+    text = " ".join(text.split())
+    return text[:160] + ("…" if len(text) > 160 else "")
+
+
+_VI_STATUS_BY_LEVEL = {
+    "warning": "Cảnh báo",
+    "error": "Thất bại",
+    "critical": "Nghiêm trọng",
+    "info": "Thành công",
+}
+
+_FIELD_LABELS = {
+    "proxy_url": "Proxy",
+    "proxy": "Proxy",
+    "account": "Tài khoản",
+    "handle": "Kênh",
+    "post_id": "Bài viết",
+    "video_id": "Video",
+    "keyword": "Từ khoá",
+    "query": "Truy vấn",
+    "status_code": "Mã HTTP",
+    "consecutive_failures": "Lỗi liên tiếp",
+    "error": "Lỗi",
+    "error_type": "Loại lỗi",
+    "hint": "Gợi ý",
+}
 
 
 def _telegram_processor(_logger, method_name, event_dict):
     """Chuyển tiếp các event warning/error/critical, cộng mọi event được đánh dấu rõ
-    telegram=True (ví dụ logger.info("crawl_finished", telegram=True, ...) cho một mốc hoàn
-    thành), sang Telegram - xem clients/telegram.py. Tin nhắn chat giữ dòng tiêu đề
-    "[PLATFORM] [STATUS] event" để một nhóm chat trộn crawler của nhiều nền tảng vẫn dễ
-    lướt, dù bản thân dòng log giờ đã mang platform như một trường. Chạy lời gọi HTTP thật
-    trên một thread nền để Telegram API chậm/không truy cập được không bao giờ chặn vòng lặp
-    crawl đang chỉ muốn log một cảnh báo thử lại thường ngày. Không làm gì (kiểm tra bên
-    trong send_telegram_message) nếu chưa cấu hình TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID."""
+    telegram=True, sang Telegram theo từng dòng tiếng Việt rõ ràng (Nền tảng / Trạng thái /
+    Nội dung / chi tiết đã che secret)."""
     module_name = event_dict.pop("_module", "")
     wants_telegram = event_dict.pop("telegram", False)
     is_auto_level = method_name in _TELEGRAM_AUTO_LEVELS
 
     if (is_auto_level or wants_telegram) and module_name != _TELEGRAM_SERVICE_MODULE:
-        status = _STATUS_BY_LEVEL.get(method_name, "INFO")
-        if method_name == "info" and wants_telegram:
-            status = "SUCCESS"
         event_name = event_dict.get("event", "")
         msg = event_dict.get("msg")
-        what = f"{msg} ({event_name})" if msg and msg != event_name else event_name
-        headline = f"[{str(event_dict.get('platform', 'system')).upper()}] [{status}] {what}"
+        what = msg if msg and msg != event_name else event_name
+        platform = str(event_dict.get("platform", "system")).capitalize()
+        status = _VI_STATUS_BY_LEVEL.get(method_name, "Thông báo")
+        lines = [f"Nền tảng: {platform}", f"Trạng thái: {status}", f"Nội dung: {what}"]
         skip = {"event", "msg", "timestamp", "level", "service", "logger", "platform"}
-        details = " | ".join(f"{k}={v}" for k, v in event_dict.items() if k not in skip)
-        text = headline + (f"\n{details}" if details else "")
+        for key, value in event_dict.items():
+            if key in skip:
+                continue
+            label = _FIELD_LABELS.get(key, key)
+            lines.append(f"{label}: {_clean_log_value(value)}")
         _ensure_telegram_worker()
-        _telegram_queue.put(text)
+        _telegram_queue.put("\n".join(lines))
     return event_dict
 
 
@@ -182,6 +231,7 @@ class _TeeStream:
     cinemark-api. Xoay file khi vượt _LOG_FILE_MAX_BYTES."""
 
     def __init__(self) -> None:
+        """Khởi tạo `_TeeStream`."""
         self._lock = threading.Lock()
         self._path: str | None = None
         self._file = None
@@ -191,6 +241,11 @@ class _TeeStream:
         return self._file is not None
 
     def attach(self, path: str) -> None:
+        """Mở tệp để ghi thêm và thay đích ghi dưới khoá của luồng.
+
+        Args:
+            path: Đường dẫn của tệp đích.
+        """
         with self._lock:
             if self._file is not None:
                 self._file.close()
@@ -199,6 +254,14 @@ class _TeeStream:
             self._file = open(path, "a", encoding="utf-8")  # noqa: SIM115 - sống cùng tiến trình
 
     def write(self, text: str) -> int:
+        """Ghi văn bản ra stdout và tệp nếu đã gắn đích ghi.
+
+        Args:
+            text: Dòng log, có thể chứa mã màu ANSI.
+
+        Returns:
+            Số ký tự của văn bản đầu vào.
+        """
         sys.stdout.write(text)
         if self._file is not None:
             with self._lock:
@@ -206,6 +269,7 @@ class _TeeStream:
         return len(text)
 
     def flush(self) -> None:
+        """Đẩy bộ đệm ra đích ghi và xoay tệp khi vượt ngưỡng kích thước."""
         sys.stdout.flush()
         if self._file is None:
             return
@@ -224,18 +288,29 @@ _tee = _TeeStream()
 
 
 def enable_file_logging(path: str) -> None:
-    """Ghi thêm mọi dòng log của tiến trình này vào `path` (vẫn in ra terminal)."""
+    """Ghi log vào tệp và stdout qua cùng một logger.
+
+    Args:
+        path: Đường dẫn tệp nhật ký. Thư mục cha được tạo khi cần.
+
+    Raises:
+        OSError: Khi không thể mở tệp hoặc tạo thư mục đích.
+    """
     _configure_once()
     _tee.attach(path)
 
 
 def file_logging_enabled() -> bool:
+    """Kiểm tra tiến trình đã gắn tệp nhận log hay chưa."""
     return _tee.enabled
 
 
 def write_passthrough(text: str) -> None:
-    """Ghi nguyên văn output của một tiến trình con (đã là các dòng log hoàn chỉnh) qua
-    cùng đích stdout + file - xem run_subprocess của crawl_request_consumer."""
+    """Chuyển tiếp log đã định dạng từ tiến trình con đến các đích ghi của tiến trình hiện tại.
+
+    Args:
+        text: Văn bản log gốc, gồm cả ký tự xuống dòng.
+    """
     _tee.write(text)
     _tee.flush()
 
@@ -254,6 +329,7 @@ def _use_colors() -> bool:
 
 
 def _configure_once() -> None:
+    """Cấu hình structlog từ thiết lập của tiến trình ở lần ghi log đầu tiên."""
     global _configured
     if _configured:
         return
@@ -264,7 +340,7 @@ def _configure_once() -> None:
     renderer = (
         structlog.processors.JSONRenderer(ensure_ascii=False)
         if as_json
-        else structlog.dev.ConsoleRenderer(colors=_use_colors())
+        else structlog.dev.ConsoleRenderer(colors=_use_colors(), pad_event_to=0, pad_level=False)
     )
 
     structlog.configure(
@@ -288,18 +364,22 @@ def _configure_once() -> None:
 
 
 def get_logger(name: str) -> structlog.typing.FilteringBoundLogger:
+    """Tạo logger gắn với tên module gọi.
+
+    Args:
+        name: Tên module, thường truyền `__name__`.
+
+    Returns:
+        Logger đã có ngữ cảnh module và áp dụng mức log của tiến trình.
+    """
     _configure_once()
     return structlog.get_logger(name).bind(_module=name)
 
 
 def bind_run_id(run_id: str) -> None:
-    """Bind run_id vào mọi dòng log tiếp theo của tiến trình này, bất kể bao nhiêu
-    module/logger khác nhau gọi get_logger() - structlog.contextvars.merge_contextvars vốn
-    đã là processor đầu tiên (xem _configure_once), nên không cần sửa gì ở chỗ khác. Gọi
-    một lần, càng sớm càng tốt (ví dụ ngay sau argparse trong một entrypoint CLI được gọi
-    làm tiến trình con cho một lượt chạy được theo dõi cụ thể) - xem phần xử lý --run-id
-    trong auth/bootstrap.py của facebook/threads. Cho phép bên đọc output log của tiến trình
-    này (refresh_tracker.py của cinemark-api) lọc đúng các dòng của lượt chạy này thay vì
-    đoán chỉ từ tên nền tảng, vốn không chính xác khi tiến trình con của nhiều nền tảng có
-    thể cùng ghi vào một file log dùng chung."""
+    """Gắn mã lượt chạy vào ngữ cảnh log của tiến trình con.
+
+    Args:
+        run_id: Mã do tiến trình cha truyền vào để ghép các dòng log với đúng lượt chạy.
+    """
     structlog.contextvars.bind_contextvars(run_id=run_id)

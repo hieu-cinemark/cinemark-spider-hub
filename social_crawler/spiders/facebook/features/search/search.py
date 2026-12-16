@@ -48,7 +48,6 @@ from __future__ import annotations
 import asyncio
 import os
 import random
-import sys
 from collections.abc import AsyncIterator, Iterator
 from datetime import date, timedelta
 from typing import Any, ClassVar
@@ -65,20 +64,12 @@ from social_crawler.constants.facebook import (
     SWEEP_DAILY_RECENT_DAYS,
 )
 from social_crawler.core.logger import get_logger
-from social_crawler.runtime import deep_cursor, pool
-from social_crawler.spiders.common.error_alerts import note_transient_error
+from social_crawler.runtime import deep_cursor
+from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.common.search_query import build_search_query
-from social_crawler.spiders.facebook.auth.graphql_client import (
-    CheckpointRequiredError,
-    FacebookGraphQLClient,
-    NetworkError,
-    RateLimitedError,
-    RequestBudgetExceeded,
-    SessionExpiredError,
-    find_page_info,
-)
+from social_crawler.spiders.facebook.auth.graphql_client import FacebookGraphQLClient, find_page_info
 from social_crawler.spiders.facebook.features.search.extract import extract_response
 from social_crawler.spiders.facebook.items import FacebookEntityItem, FacebookPostItem
 
@@ -126,13 +117,15 @@ def date_windows(sweep_days: int, window_days: int, anchor: date, daily_days: in
         offset += window_days
 
 
-class FacebookSearchSpider(scrapy.Spider):
+class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
     """Spider `facebook_search`: tìm bài Facebook theo từ khoá bằng GraphQL đã bootstrap (curl_cffi, KHÔNG mở trình
     duyệt), gửi bài và (tuỳ chọn) thực thể lên Kafka `raw_posts`. Tham số `-a`: `query`, `keyword_id`, `count`,
     `max_pages`, `dedupe`, `start_date`/`end_date` (lọc "Ngày đăng", phải đi cùng nhau), `recent_post` (sắp mới
     nhất), `include_entities`, `account`."""
 
     name = "facebook_search"
+    PLATFORM = "facebook"
+    TRANSIENT_EXIT_CODE = 1
 
     # Spider này không bao giờ đi qua downloader của Scrapy (nó gọi thẳng curl_cffi để giả dấu
     # vân tay TLS của Chrome thật), nên robots.txt và downloader middleware không áp dụng ở đây.
@@ -161,6 +154,7 @@ class FacebookSearchSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `FacebookSearchSpider`."""
         super().__init__(*args, **kwargs)
         self.query = query
         # Lane của job (consumer/jobs/search.py): phần hạn mức mà request tính vào ("fresh"/"deep",
@@ -234,34 +228,10 @@ class FacebookSearchSpider(scrapy.Spider):
             # account: làn Facebook của consumer (services/lanes.py) ghim đúng tài khoản; trống = con trỏ active chung.
             client = FacebookGraphQLClient(redis_cache=self._cache, account=self.account)
             client.budget_share = self.budget_share
-        except RequestBudgetExceeded as exc:
-            logger.info("request_budget_exhausted", error=exc)
+        except COMET_SPIDER_ERRORS as exc:
             await self._kafka.stop()
+            self._handle_comet_error(exc, log=logger, cache=self._cache)
             return
-        except CheckpointRequiredError as exc:
-            logger.error("checkpoint_required", error=exc)
-            sys.exit(1)
-        except SessionExpiredError as exc:
-            logger.error(
-                "session_expired",
-                error=exc,
-                hint=f'python -m social_crawler.spiders.facebook.auth.bootstrap --query "{self.query}"',
-            )
-            sys.exit(1)
-        except RateLimitedError as exc:
-            logger.error("rate_limited", telegram=True, error=exc)
-            note_transient_error("facebook", "rate_limited", self._cache)
-            sys.exit(1)
-        except NetworkError as exc:
-            logger.error(
-                "network_error",
-                telegram=True,
-                error=exc,
-                hint="check connectivity to the platform_proxies row for platform='facebook' - "
-                "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
-            )
-            note_transient_error("facebook", "network_error", self._cache)
-            pool.abort_spider_for_network_error(exc)
 
         # SessionExpiredError/RateLimitedError từ một khoảng được phép lan ra khỏi _crawl_window
         # (nó không tự bắt nữa) để đúng một try/except này huỷ *cả* lượt quét ở lỗi đầu tiên, thay
@@ -312,36 +282,9 @@ class FacebookSearchSpider(scrapy.Spider):
                         yield item
                 finally:
                     self._experience, self.max_pages = None, saved_pages
-        except RequestBudgetExceeded as exc:
-            # Hết hạn mức request trong ngày (services/search_budget.py): dừng gọn, bài đã lấy vẫn giữ, không phải lỗi.
-            logger.info("request_budget_exhausted", error=exc)
+        except COMET_SPIDER_ERRORS as exc:
+            self._handle_comet_error(exc, log=logger, cache=self._cache)
             return
-        except SessionExpiredError as exc:
-            logger.error(
-                "session_expired",
-                error=exc,
-                hint=f'python -m social_crawler.spiders.facebook.auth.bootstrap --query "{self.query}"',
-            )
-            sys.exit(1)
-        except CheckpointRequiredError as exc:
-            # _run() đã tắt tài khoản và gửi cảnh báo Telegram (xem comet_graphql_client.py) - chỉ cần
-            # dừng lượt crawl ở đây.
-            logger.error("checkpoint_required", error=exc)
-            sys.exit(1)
-        except RateLimitedError as exc:
-            logger.error("rate_limited", telegram=True, error=exc)
-            note_transient_error("facebook", "rate_limited", self._cache)
-            sys.exit(1)
-        except NetworkError as exc:
-            logger.error(
-                "network_error",
-                telegram=True,
-                error=exc,
-                hint="check connectivity to the platform_proxies row for platform='facebook' - "
-                "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
-            )
-            note_transient_error("facebook", "network_error", self._cache)
-            pool.abort_spider_for_network_error(exc)
         finally:
             await self._kafka.stop()
 
@@ -361,7 +304,13 @@ class FacebookSearchSpider(scrapy.Spider):
     ) -> AsyncIterator[FacebookPostItem | FacebookEntityItem]:
         """Chạy vòng tìm kiếm có phân trang một lần cho một khoảng start_date/end_date (hoặc tìm
         kiếm toàn bộ lịch sử không lọc nếu cả hai là None), dừng khi Facebook báo không còn trang
-        hoặc chạm max_pages."""
+        hoặc chạm max_pages.
+
+        Args:
+            client: Client thực hiện yêu cầu.
+            start_date: Ngày bắt đầu của khoảng cần xét.
+            end_date: Ngày kết thúc của khoảng cần xét.
+        """
         window_label = f"{start_date}:{end_date}" if start_date else "unfiltered"
         cursor: str | None = None
         page = 1

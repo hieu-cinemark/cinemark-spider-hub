@@ -32,7 +32,11 @@ _HOSTPORT = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b|\b[a-z0-9.-]+:\d+\b", r
 
 def _redact(text: str) -> str:
     """Bỏ mọi IP/host:port khỏi chuỗi in ra - repo public, log ra ngoài không được lộ
-    địa chỉ proxy thật."""
+    địa chỉ proxy thật.
+
+    Args:
+        text: Văn bản đầu vào.
+    """
     text = _HOSTPORT.sub("<host:port>", text)
     return _IPV4.sub("<ip>", text)
 
@@ -48,7 +52,11 @@ def _port_of(token: str) -> str | None:
 
 def _ports_in_last_status(status: str | None) -> set[str]:
     """Các cổng host:port mà nguồn tự ghi trong last_status (ví dụ "ok: <cổng> <ip cũ> ->
-    <ip mới>") - dùng để gán proxy về đúng nguồn mà không cần gọi API ngoài."""
+    <ip mới>") - dùng để gán proxy về đúng nguồn mà không cần gọi API ngoài.
+
+    Args:
+        status: Trạng thái cần xử lý.
+    """
     if not status:
         return set()
     return {m.group(0) for m in _HOSTPORT.finditer(status)}

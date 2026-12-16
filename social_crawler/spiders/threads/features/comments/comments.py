@@ -36,6 +36,7 @@ from social_crawler.constants.threads import SEEN_COMMENTS_KEY
 from social_crawler.core.logger import get_logger
 from social_crawler.db.proxy_settings import SettingsUnavailable, get_proxy_settings
 from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
+from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.threads.auth.graphql_client import (
     CheckpointRequiredError,
@@ -75,12 +76,13 @@ def _nested_limits() -> tuple[int, int]:
     return max(0, int(feeds)), max(1, int(pages))
 
 
-class ThreadsCommentsSpider(scrapy.Spider):
+class ThreadsCommentsSpider(CometSpiderMixin, scrapy.Spider):
     """Spider `threads_comments`: cào reply của một bài Threads qua REST `text_feed/<id>/replies` bằng cookie phiên
     của tài khoản (không mở trình duyệt), gửi lên Kafka `raw_comments`. Tham số `-a`: `post_id` (bắt buộc),
     `post_url`, `count` (mặc định 500), `max_pages` (80), `dedupe`."""
 
     name = "threads_comments"
+    PLATFORM = "threads"
 
     custom_settings: ClassVar[dict[str, Any]] = {"ROBOTSTXT_OBEY": False}
 
@@ -94,6 +96,7 @@ class ThreadsCommentsSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `ThreadsCommentsSpider`."""
         super().__init__(*args, **kwargs)
         self.post_id = post_id
         self.post_url = post_url
@@ -121,26 +124,9 @@ class ThreadsCommentsSpider(scrapy.Spider):
 
         try:
             client = ThreadsGraphQLClient(redis_cache=self._cache)
-        except SessionExpiredError as exc:
-            logger.error(
-                "session_expired",
-                error=exc,
-                hint='python -m social_crawler.spiders.threads.auth.bootstrap --query "test"',
-            )
-            return
-        except RateLimitedError as exc:
-            logger.error("rate_limited", telegram=True, error=exc)
-            note_transient_error("threads", "rate_limited", self._cache)
-            return
-        except NetworkError as exc:
-            logger.error(
-                "network_error",
-                telegram=True,
-                error=exc,
-                hint="check connectivity to the platform_proxies row for platform='threads' - "
-                "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
-            )
-            note_transient_error("threads", "network_error", self._cache)
+        except COMET_SPIDER_ERRORS as exc:
+            await self._kafka.stop()
+            self._handle_comet_error(exc, log=logger, cache=self._cache, exit_on_error=False)
             return
 
         client.enforce_hourly_cap = True
@@ -198,8 +184,8 @@ class ThreadsCommentsSpider(scrapy.Spider):
                             "network_error",
                             telegram=True,
                             error=exc,
-                            hint="check connectivity to the platform_proxies row for platform='threads' - "
-                            "this is a proxy/network problem, not a dead session, re-running bootstrap.py won't help.",
+                            hint="Kiểm tra kết nối tới dòng platform_proxies của nền tảng 'threads' - "
+                            "đây là lỗi proxy/mạng, không phải phiên hết hạn, chạy lại bootstrap.py sẽ không giúp ích.",
                         )
                         note_transient_error("threads", "network_error", self._cache)
                         if is_root:

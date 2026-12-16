@@ -88,6 +88,11 @@ from social_crawler.runtime import pool
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.tiktok.client import TikTokBlockedError, TikTokNetworkError, TikTokRateLimitedError
+
+# Số lần thử bằng TÀI KHOẢN ĐĂNG NHẬP trước khi chuyển sang danh tính khách. Đo thật 16/12/2026: một lần
+# "rỗng" bằng tài khoản hầu như luôn là danh tính đã cũ, và mỗi lần thử đều tạo danh tính mới (xem
+# _crawl_with_best_identity), nên 2 lần là đủ để phân biệt "danh tính cũ" với "tài khoản hỏng thật".
+ACCOUNT_ATTEMPTS = 2
 from social_crawler.spiders.tiktok.features.hashtag_search.extract import (
     extract_response,
     top_related_hashtags,
@@ -147,6 +152,7 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `TikTokHashtagSearchSpider`."""
         super().__init__(*args, **kwargs)
         self.hashtag = hashtag
         # Spider này không cần hiểu bên trong - chỉ truyền tiếp lên Kafka ở mỗi bài được publish,
@@ -184,10 +190,22 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
         try:
             try:
                 max_attempts = int(get_setting("tiktok_hashtag_max_attempts"))
+                # Đã lấy được dữ liệu ở bất kỳ nguồn nào chưa - quyết định có cần chuyển sang khách không.
+                got_data = False
                 for attempt in range(1, max_attempts + 1):
                     try:
-                        async for item in self._crawl_with_fresh_account():
+                        # Thứ tự nguồn danh tính: tài khoản đăng nhập (nhiều dữ liệu nhất) -> tài khoản
+                        # làm mới -> khách synthetic. Đo thật 16/12/2026 trên #phimviet: tài khoản lấy
+                        # 250-265 video/10 trang, khách chỉ 117-199 và có lần dừng sớm giả. Nên thử tài
+                        # khoản trước, nhưng KHÔNG được dừng ở đó - mục tiêu là luôn thu được dữ liệu.
+                        async for item in self._crawl_with_best_identity(attempt, got_data):
+                            got_data = True
                             yield item
+                        if got_data:
+                            break
+                        # Không rỗng nhưng cũng không có video mới (hashtag hết bài / toàn bài đã thấy):
+                        # đổi danh tính không giúp gì, dừng luôn thay vì đốt thêm lượt.
+                        logger.info("hashtag_no_new_videos", hashtag=self.hashtag, attempt=attempt)
                         break
                     except TikTokBlockedError as exc:
                         if attempt < max_attempts:
@@ -231,8 +249,8 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
                     "network_error",
                     telegram=True,
                     error=exc,
-                    hint="check connectivity to the platform_proxies row for platform='tiktok' - "
-                    "this is a proxy/network problem, not a stale identity, re-capturing cookie/device_id/odin_id won't help.",
+                    hint="Kiểm tra kết nối tới dòng platform_proxies của nền tảng 'tiktok' - "
+                    "đây là lỗi proxy/mạng, không phải danh tính cũ, bắt lại cookie/device_id/odin_id sẽ không giúp ích.",
                 )
                 note_transient_error("tiktok", "network_error", self._cache)
                 sys.exit(1)
@@ -250,6 +268,115 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
                 await self._queue_bfs_hashtags(related)
         finally:
             await self._kafka.stop()
+
+    async def _crawl_with_best_identity(self, attempt: int, got_data: bool) -> AsyncIterator[TikTokVideoItem]:
+        """Chọn nguồn danh tính cho lần thử này và crawl bằng nó.
+
+        Thứ tự (đo thật 16/12/2026, #phimviet):
+          1. Tài khoản đăng nhập trong pool - nhiều dữ liệu nhất (250-265 video/10 trang).
+          2. Tài khoản đó mà KHÔNG ra dữ liệu: coi như danh tính đã cũ, và chuỗi `_crawl_with_fresh_account`
+             vốn đã tạo một danh tính mới cho mỗi lần thử, nên lần thử kế tiếp tự nhiên là "làm mới".
+          3. Hết lượt thử tài khoản mà vẫn chưa có dữ liệu: chuyển sang danh tính khách synthetic, thứ vẫn
+             lấy được 30 video/trang khi tài khoản hỏng (đo 4/4 lần thành công).
+
+        Danh tính khách KHÔNG thay thế tài khoản khi tài khoản còn chạy tốt: nó yếu hơn rõ rệt (117-199 video
+        so với 250-265), nên chỉ dùng làm lưới an toàn để một job không trả về rỗng.
+        """
+        use_account = not got_data and attempt <= ACCOUNT_ATTEMPTS and self._use_logged_in_account()
+        # Đã cạn lượt thử tài khoản mà vẫn chưa có dữ liệu: nếu chuyển khách bị tắt thì DỪNG, không được rơi
+        # xuống nhánh khách bên dưới (trước đây các attempt sau vẫn rơi vào đó dù cấu hình đã tắt).
+        if not got_data and not use_account and attempt > ACCOUNT_ATTEMPTS and not self._guest_fallback_enabled():
+            raise TikTokBlockedError(
+                f"account produced no data in {ACCOUNT_ATTEMPTS} attempts and the guest fallback is disabled"
+            )
+        if use_account:
+            try:
+                async for item in self._crawl_with_account():
+                    yield item
+                return
+            except TikTokBlockedError:
+                # Tài khoản trả rỗng: coi là danh tính đã cũ. Để start() thử lại (mỗi lần thử đều tạo danh
+                # tính mới), và khi hết lượt thì rơi xuống nhánh khách bên dưới.
+                if attempt < ACCOUNT_ATTEMPTS:
+                    raise
+                if not self._guest_fallback_enabled():
+                    raise
+                logger.warning(
+                    "tiktok_guest_fallback_started",
+                    hashtag=self.hashtag,
+                    attempt=attempt,
+                    reason="account returned no data",
+                )
+            except pool.ProxyPoolExhaustedError:
+                # Nền tảng có tài khoản nhưng hiện không cổng nào dùng được: đó là chuyện của proxy, KHÔNG
+                # phải "tài khoản trả rỗng". Vẫn cho khách một cơ hội (khách đi đường proxy khác hẳn), và
+                # nếu khách cũng không xin được thì start() nhận đúng lỗi này để requeue.
+                logger.warning("tiktok_guest_fallback_started", hashtag=self.hashtag, reason="account has no proxy")
+                if not self._guest_fallback_enabled():
+                    raise
+            except TikTokRateLimitedError, TikTokNetworkError:
+                # PHẢI đứng trước nhánh RuntimeError: hai lỗi này là RuntimeError, nhưng không phải "không
+                # có tài khoản" - rate limit và lỗi mạng cần start() xử lý (Telegram, requeue), không được
+                # lặng lẽ đổi sang danh tính khách.
+                raise
+            except RuntimeError as exc:
+                # Không có dòng tiktok đăng nhập nào trong pool. Không phải lỗi vận hành - đường khách là
+                # để luôn thu được dữ liệu, nên đi tiếp thay vì dừng job.
+                logger.info("tiktok_guest_fallback_started", hashtag=self.hashtag, reason=f"no account: {exc}"[:120])
+                if not self._guest_fallback_enabled():
+                    raise
+
+        elif not got_data and attempt == ACCOUNT_ATTEMPTS + 1:
+            logger.warning(
+                "tiktok_guest_fallback_started",
+                hashtag=self.hashtag,
+                attempt=attempt,
+                reason="account attempts exhausted",
+            )
+
+        async for item in self._crawl_with_fresh_account():
+            yield item
+
+    def _use_logged_in_account(self) -> bool:
+        """Có được thử tài khoản đăng nhập trước không (mặc định có)."""
+        try:
+            return bool(get_setting("tiktok_use_logged_in_account"))
+        except Exception:  # noqa: BLE001 - thiếu cấu hình thì giữ hành vi cũ
+            return True
+
+    def _guest_fallback_enabled(self) -> bool:
+        """Tài khoản hỏng hết thì có được chuyển sang khách không (mặc định có)."""
+        try:
+            if not bool(get_setting("tiktok_guest_fallback_enabled")):
+                logger.warning("tiktok_guest_fallback_disabled", hashtag=self.hashtag)
+                return False
+            return True
+        except Exception:  # noqa: BLE001 - thiếu cấu hình thì giữ hành vi cũ
+            return True
+
+    async def _crawl_with_account(self) -> AsyncIterator[TikTokVideoItem]:
+        """Một lần thử trọn vẹn bằng TÀI KHOẢN ĐĂNG NHẬP trong pool (khác hoàn toàn đường khách: pool +
+        proxy ghim của tài khoản, có warm_session vì tài khoản lấy msToken từ jar).
+
+        Không có tài khoản đăng nhập dùng được thì ném `pool.ProxyPoolExhaustedError`/RuntimeError như cũ -
+        start() đã có nhánh riêng cho hai lỗi đó, và chúng KHÔNG phải "tài khoản trả rỗng" nên không được
+        nuốt ở đây.
+        """
+        client = await asyncio.to_thread(TikTokHashtagClient, redis_cache=self._cache, require_login=True)
+        challenge_id = await asyncio.to_thread(client.resolve_hashtag, self.hashtag)
+
+        if not challenge_id:
+            logger.error("hashtag_not_found", telegram=True, hashtag=self.hashtag)
+            return
+
+        if self._cache:
+            self._cache.sadd(SEEN_HASHTAGS_KEY, str(challenge_id))
+
+        # Tài khoản lấy msToken thật từ jar cookie nên phải warm trước - cùng lý do với đường khách.
+        await asyncio.to_thread(client.warm_session)
+
+        async for item in self._crawl(client, challenge_id):
+            yield item
 
     async def _crawl_with_fresh_account(self) -> AsyncIterator[TikTokVideoItem]:
         """Một lần thử trọn vẹn: tạo một danh tính khách synthetic hoàn toàn mới, phân giải
@@ -322,7 +449,11 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
         )
 
     def _has_unseen(self, videos: list[dict[str, Any]]) -> bool:
-        """Trang thăm dò chỉ đáng đi tiếp khi có bài chưa thấy - chỉ KIỂM TRA, không đánh dấu (_publish_page mới ghi)."""
+        """Trang thăm dò chỉ đáng đi tiếp khi có bài chưa thấy - chỉ KIỂM TRA, không đánh dấu (_publish_page mới ghi).
+
+        Returns:
+            `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+        """
         if self._cache is None:
             return True
         return any(

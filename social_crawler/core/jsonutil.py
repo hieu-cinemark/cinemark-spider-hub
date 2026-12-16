@@ -12,7 +12,12 @@ logger = get_logger(__name__)
 
 def loads_or_none(raw: str | bytes | None, *, source: str) -> Any | None:
     """`json.loads` cho một bản ghi đọc từ Redis. Rỗng hoặc hỏng thì trả None; bản hỏng được log `json_decode_skipped`
-    (mức debug, kèm `source`) để chỗ gọi bỏ qua bản ghi đó mà vẫn truy vết được."""
+    (mức debug, kèm `source`) để chỗ gọi bỏ qua bản ghi đó mà vẫn truy vết được.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+        source: Nguồn của dữ liệu hoặc yêu cầu.
+    """
     if not raw:
         return None
     try:

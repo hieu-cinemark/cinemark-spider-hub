@@ -186,6 +186,11 @@ def bootstrap(
             pool.abort_spider_for_network_error(exc)
 
         def stop_on_logout(response):
+            """Dừng `on_logout`.
+
+            Args:
+                response: Phản hồi nhận được từ dịch vụ.
+            """
             from social_crawler.spiders.facebook.auth.http_refresh import session_logged_out
 
             if session_logged_out(response.headers):

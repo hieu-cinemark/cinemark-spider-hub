@@ -51,6 +51,7 @@ def _http_url(value: Any) -> str | None:
 
 
 def extract_video(item: dict[str, Any]) -> dict[str, Any]:
+    """Trích xuất video."""
     author = item.get("author") or {}
     stats = item.get("stats") or {}
     video = item.get("video") or {}
@@ -94,7 +95,11 @@ def extract_video(item: dict[str, Any]) -> dict[str, Any]:
 def extract_response(response: dict[str, Any]) -> list[dict[str, Any]]:
     """Trích video từ một trang response tìm kiếm hashtag, khử trùng theo id (itemList không nên
     lặp trong một trang, nhưng vẫn giữ phòng thủ cho cùng trường hợp biên mà các extractor của
-    Facebook/Threads đề phòng)."""
+    Facebook/Threads đề phòng).
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     richest_by_id: dict[str, dict[str, Any]] = {}
     for item in response.get("itemList") or []:
         video_id = item.get("id")

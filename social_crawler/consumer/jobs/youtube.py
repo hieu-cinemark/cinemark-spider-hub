@@ -105,7 +105,16 @@ _transcript_exit_rest: dict[str, float] = {}
 
 async def fetch_transcript(video_id: str, lane: str | None, cache: RedisCache) -> dict[str, Any] | None:
     """Transcript qua lối ra còn dùng được (proxy làn, rồi IP máy). Raise TranscriptBlocked khi mọi lối ra đều bị chặn (đã đặt
-    nghỉ); lỗi khác (mạng...) nổi lên để chỗ gọi lấy lại lần sau."""
+    nghỉ); lỗi khác (mạng...) nổi lên để chỗ gọi lấy lại lần sau.
+
+    Args:
+        video_id: Mã định danh video.
+        lane: Luồng xử lý được chọn.
+        cache: Bộ nhớ đệm dùng cho thao tác.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     now = time.monotonic()
     exits = list(dict.fromkeys([lane, None]))
     for exit_url in exits:
@@ -137,11 +146,16 @@ _bad_proxies: dict[str, float] = {}
 
 
 def cfg_proxy_rest_seconds() -> int:
+    """Đọc giá trị cấu hình `proxy_rest_seconds`."""
     return int(get_setting("youtube_proxy_rest_seconds"))
 
 
 def mark_proxy_bad(url: str | None) -> None:
-    """Proxy từ chối kết nối / sai xác thực: nghỉ PROXY_REST_SECONDS; trong lúc đó làn dùng proxy khác hoặc IP máy."""
+    """Proxy từ chối kết nối / sai xác thực: nghỉ PROXY_REST_SECONDS; trong lúc đó làn dùng proxy khác hoặc IP máy.
+
+    Args:
+        url: Địa chỉ URL cần xử lý.
+    """
     if url:
         _bad_proxies[url] = time.monotonic() + cfg_proxy_rest_seconds()
 
@@ -308,6 +322,7 @@ class ConsecutiveJunk:
     def __init__(
         self, keyword: str, match_terms: str | list[str] | None, limit: int = YOUTUBE_MAX_CONSECUTIVE_JUNK
     ) -> None:
+        """Khởi tạo `ConsecutiveJunk`."""
         self.guard = OffTopicGuard(keyword, match_terms)
         self.limit = limit
         self.streak = 0
@@ -354,7 +369,11 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
     """Tìm YouTube theo từ khoá (hoặc hashtag) và gửi video mới lên `raw_posts`. Từ khoá thường chạy qua nhiều bộ lọc
     (`SEARCH_MODES`), hashtag chạy qua 2 tab; tối đa `youtube_filter_concurrency` nguồn đồng thời; mỗi nguồn lật tới
     `max_pages` trang và dừng sớm khi `SEEN_ONLY_PAGES` trang liền không có video mới. Một nguồn lỗi không dừng các nguồn
-    khác; mọi nguồn đều lỗi thì ném lỗi đầu tiên để job được xếp lại."""
+    khác; mọi nguồn đều lỗi thì ném lỗi đầu tiên để job được xếp lại.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     keyword = str(request.get("keyword") or "").strip()
     if not keyword:
         raise CrawlJobFailed("youtube search request missing keyword")
@@ -376,6 +395,7 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
     sources = search_sources(keyword, request.get("modes"), max_pages, await lane_proxy())
 
     async def run_source(name: str) -> None:
+        """Chạy nguồn."""
         async with sem:
             pages = new = found = seen_only = 0
             # Hashtag không lọc rác (trang hashtag đã là video của hashtag, tiêu đề không nhất thiết chứa "#...").
@@ -423,7 +443,11 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
 async def run_youtube_comments(request: dict[str, Any]) -> None:
     """Cào bình luận và reply của một video YouTube rồi gửi những bình luận chưa thấy lên `raw_comments`. Đọc tối đa
     `max_comments` bình luận mới nhất kèm reply (`youtube_reply_pages` trang reply); bình luận đã gửi trong 30 ngày
-    (`SEEN_COMMENTS_KEY`) bị bỏ qua; không gửi được lên Kafka thì ném `CrawlJobRetryable`."""
+    (`SEEN_COMMENTS_KEY`) bị bỏ qua; không gửi được lên Kafka thì ném `CrawlJobRetryable`.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     video_id = str(request.get("post_id") or "").strip()
     if not video_id:
         raise CrawlJobFailed("youtube comments request missing post_id")
@@ -480,7 +504,11 @@ async def run_youtube_comments(request: dict[str, Any]) -> None:
 
 
 async def run_youtube_channel(request: dict[str, Any]) -> None:
-    """Video của một kênh (tab Video). channel = UC... / @handle / link kênh."""
+    """Video của một kênh (tab Video). channel = UC... / @handle / link kênh.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     raw = str(request.get("channel") or request.get("page_url") or request.get("handle") or "").strip()
     if not raw:
         raise CrawlJobFailed("youtube channel request missing channel")

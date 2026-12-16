@@ -34,26 +34,34 @@ PROVIDERS = {
     "__relay_internal__pv__IsWorkUserrelayprovider": False,
 }
 
+
 class PublicCommentsError(RuntimeError):
     pass
+
 
 class PublicTemporaryError(PublicCommentsError):
     pass
 
+
 class PublicQueryStale(PublicCommentsError):
     pass
+
 
 class PublicSchemaChanged(PublicCommentsError):
     pass
 
+
 class PublicAccessUnavailable(PublicCommentsError):
     pass
+
 
 class PublicNodeMissing(PublicAccessUnavailable):
     """GraphQL trả `node: null`: id hỏi không trỏ tới bài nào khách xem được (bài riêng tư, hoặc feedback id sai)."""
 
+
 class PublicRateLimited(PublicAccessUnavailable):
     """GraphQL trả HTTP 200 kèm lỗi 1675004 "Rate limit exceeded": IP proxy bị Facebook giới hạn."""
+
 
 def public_mode(request: dict) -> bool:
     # Job cũ vẫn là job chỉ định tài khoản. Không bao giờ biến phiên đăng nhập đã chết thành ẩn danh.
@@ -63,6 +71,7 @@ def public_mode(request: dict) -> bool:
         and request.get("access_mode") == "anonymous"
     )
 
+
 def numeric_post_id(value: str) -> str:
     value = str(value)
     if value.isascii() and value.isdigit():
@@ -71,6 +80,7 @@ def numeric_post_id(value: str) -> str:
     if len(parts) == 2 and all(p.isascii() and p.isdigit() for p in parts):
         return parts[1]
     raise PublicCommentsError("Anonymous comments require the numeric post ID recorded in the database")
+
 
 # Feedback id thật của bài (02/12/2026). Từ ~06/11 Facebook không còn nhận id ghép base64("feedback:<số bài>") - truy vấn
 # trả `node: null` cho mọi bài, bình luận ngừng về suốt gần 4 tuần. Id đúng nay dạng base64("feedback:pfbid...") và
@@ -84,20 +94,38 @@ HTML_HEADERS = {
     "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
+
 def legacy_feedback_id(post_id: str) -> str:
-    """Id ghép kiểu cũ - chỉ còn là phương án cuối khi không đọc được trang bài."""
+    """Id ghép kiểu cũ - chỉ còn là phương án cuối khi không đọc được trang bài.
+
+    Args:
+        post_id: Mã định danh bài viết.
+    """
     return base64.b64encode(f"feedback:{numeric_post_id(post_id)}".encode()).decode()
+
 
 def feedback_cache_key(post_id: str) -> str:
     return f"facebook:public_comments:feedback:{numeric_post_id(post_id)}"
 
+
 def post_page_url(post_url: str) -> str:
-    """URL trang bài cho khách: đưa web./m./mbasic. về www. (cùng nội dung, ít bị chuyển hướng đăng nhập hơn)."""
+    """URL trang bài cho khách: đưa web./m./mbasic. về www. (cùng nội dung, ít bị chuyển hướng đăng nhập hơn).
+
+    Args:
+        post_url: Địa chỉ URL của bài viết.
+    """
     return re.sub(r"^https?://(?:web|m|mbasic)\.facebook\.com", "https://www.facebook.com", str(post_url).strip())
+
 
 def feedback_candidates(html: str, post_id: str, limit: int = MAX_FEEDBACK_CANDIDATES) -> list[str]:
     """Các feedback id trong HTML trang bài, đúng thứ tự thử: id nằm cạnh `"post_id":"<số bài>"` trước (chính là bài),
-    còn lại theo thứ tự xuất hiện (trang còn chứa feedback của bài gợi ý). Tối đa `limit` id để giới hạn số request."""
+    còn lại theo thứ tự xuất hiện (trang còn chứa feedback của bài gợi ý). Tối đa `limit` id để giới hạn số request.
+
+    Args:
+        html: Mã nguồn HTML của trang.
+        post_id: Mã định danh bài viết.
+        limit: Số mục tối đa cần lấy hoặc xử lý (mặc định `MAX_FEEDBACK_CANDIDATES`).
+    """
     marker = f'"post_id":"{numeric_post_id(post_id)}"'
     near, rest, seen = [], [], set()
     for match in _FEEDBACK_TOKEN.finditer(html):
@@ -108,6 +136,7 @@ def feedback_candidates(html: str, post_id: str, limit: int = MAX_FEEDBACK_CANDI
         window = html[max(0, match.start() - 1500) : match.end() + 1500]
         (near if marker in window else rest).append(token)
     return (near + rest)[:limit]
+
 
 def payload(kind, identifier, doc_id, cursor=None, expansion_token=None):
     variables = {
@@ -145,6 +174,7 @@ def payload(kind, identifier, doc_id, cursor=None, expansion_token=None):
         "doc_id": doc_id,
         "variables": json.dumps(variables, separators=(",", ":")),
     }
+
 
 def parse_page(text, kind):
     """Đọc một phản hồi GraphQL công khai của bình luận (`kind` = "comments" hoặc "replies") và trả `(nodes,
@@ -199,10 +229,12 @@ def parse_page(text, kind):
         nodes.append(edge["node"])
     return nodes, info
 
+
 # Chạy song song nhiều proxy (02/12/2026): setting `public_comments_proxy_ids` = "42,43" -> vòng Kafka chuyển job sang hàng đợi
 # Redis này, mỗi proxy một worker (consumer/queues.run_public_comments_worker). Rỗng = một proxy `public_comments_proxy_id` như cũ.
 PUBLIC_COMMENTS_QUEUE_KEY = "crawl_public_comments:facebook"
 MAX_PUBLIC_COMMENT_WORKERS = 8
+
 
 def public_comment_proxy_ids() -> list[int]:
     """Id các proxy chạy song song cho bình luận công khai, theo thứ tự trong setting; [] = chế độ một proxy cũ (hoặc
@@ -218,8 +250,14 @@ def public_comment_proxy_ids() -> list[int]:
             ids.append(int(part))
     return ids[:MAX_PUBLIC_COMMENT_WORKERS]
 
+
 def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
-    """Lý do hiện không job công khai nào chạy được, để worker giữ hàng đợi thay vì làm lỗi từng job."""
+    """Lý do hiện không job công khai nào chạy được, để worker giữ hàng đợi thay vì làm lỗi từng job.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+        proxy_id: Mã định danh proxy (mặc định `None`).
+    """
     proxy_id = int(proxy_id if proxy_id is not None else get_setting("public_comments_proxy_id"))
     try:
         public_proxy(proxy_id)
@@ -234,6 +272,7 @@ def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
         return "daily_budget"
     return None
 
+
 class PublicCommentsClient:
     """Client HTTP ẩn danh (curl_cffi) đọc bình luận/reply công khai của bài Facebook qua MỘT proxy `public` ghim bằng
     id (setting `public_comments_proxy_id` trên dashboard, mặc định 29; từ chối proxy đã gán cho tài khoản). Tự giới hạn: khoảng
@@ -241,6 +280,12 @@ class PublicCommentsClient:
     giờ dùng tài khoản hay trình duyệt để sửa lỗi - xem docs/facebook-public-comments.md."""
 
     def __init__(self, *, cache=None, proxy_id=None):
+        """Khởi tạo `PublicCommentsClient`.
+
+        Args:
+            cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+            proxy_id: Mã định danh proxy (mặc định `None`).
+        """
         self.cache = cache or RedisCache()
         self.proxy_id = int(proxy_id if proxy_id is not None else get_setting("public_comments_proxy_id"))
         proxy = public_proxy(
@@ -331,7 +376,11 @@ class PublicCommentsClient:
         return self._send(send)
 
     def _html(self, url):
-        """GET trang bài như khách (curl_cffi giả trình duyệt, cùng proxy, không cookie), chung rào chắn với GraphQL."""
+        """GET trang bài như khách (curl_cffi giả trình duyệt, cùng proxy, không cookie), chung rào chắn với GraphQL.
+
+        Args:
+            url: Địa chỉ URL cần xử lý.
+        """
 
         def send():
             with cffi_requests.Session(
@@ -389,7 +438,13 @@ class PublicCommentsClient:
     def comments(self, post_id, cursor=None, post_url=None):
         """Một trang bình luận của bài. Feedback id thật lấy từ cache; chưa có và job có `post_url` thì đọc trang bài, thử
         lần lượt các ứng viên (`node: null` -> ứng viên kế) rồi cache 30 ngày id cho ra bình luận. Không có URL, hoặc
-        đọc trang lỗi tạm, thì quay về id ghép kiểu cũ."""
+        đọc trang lỗi tạm, thì quay về id ghép kiểu cũ.
+
+        Args:
+            post_id: Mã định danh bài viết.
+            cursor: Con trỏ để tiếp tục từ lần đọc trước (mặc định `None`).
+            post_url: Địa chỉ URL của bài viết (mặc định `None`).
+        """
         key = feedback_cache_key(post_id)
         cached = self.cache.get(key)
         if cached:
@@ -412,6 +467,7 @@ class PublicCommentsClient:
 
     def replies(self, feedback_id, expansion_token, cursor=None):
         return self.page("replies", feedback_id, cursor, expansion_token)
+
 
 def main():
     """Điểm vào dòng lệnh kiểm tra tay: lấy thử MỘT trang bình luận ẩn danh của `--post-id` (và một trang reply với
@@ -462,6 +518,7 @@ def main():
     finally:
         if client:
             client.close()
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

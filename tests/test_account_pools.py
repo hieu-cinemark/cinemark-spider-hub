@@ -247,7 +247,11 @@ def test_all_enabled_accounts_without_pool_alerts_telegram(monkeypatch):
 
     assert pool.acquire_account("facebook") is None
 
-    assert ("error", "all_enabled_accounts_without_pool", {"telegram": True, "platform": "facebook", "count": 3}) in events
+    assert (
+        "error",
+        "all_enabled_accounts_without_pool",
+        {"telegram": True, "platform": "facebook", "count": 3},
+    ) in events
 
 
 def test_tiktok_refresh_identity_skips_account_without_pool(monkeypatch):

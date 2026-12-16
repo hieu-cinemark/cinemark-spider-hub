@@ -16,6 +16,7 @@ logger = Logger.get(__name__)
 
 
 def _build_comment_sort_token(video_id: str, sort: str = "top") -> str:
+    """Dựng `comment_sort_token`."""
     vid = video_id.encode()
     n = len(vid)
 
@@ -199,7 +200,12 @@ def extract_comment_count(data: dict) -> int | None:
 
 async def get_comment_count(video_id: str, proxy: str | None = None) -> int | None:
     """Một request /next (cùng client/context/proxy với get_video_comments) để đọc tổng số bình luận; lỗi mạng/HTTP thì ném
-    ngoại lệ để chỗ gọi quyết định (job bỏ qua comment_count)."""
+    ngoại lệ để chỗ gọi quyết định (job bỏ qua comment_count).
+
+    Args:
+        video_id: Mã định danh video.
+        proxy: Địa chỉ proxy dùng cho kết nối (mặc định `None`).
+    """
     api_key = await get_youtube_api_key(proxy=proxy)
     url_next = get_youtube_api_url(ENDPOINT_NEXT, api_key)
     async with create_httpx_client(proxy=proxy) as client:
@@ -209,6 +215,7 @@ async def get_comment_count(video_id: str, proxy: str | None = None) -> int | No
 
 
 def parse_comment_entities(data: dict) -> dict:
+    """Phân tích `comment_entities`."""
     result = {}
     for m in data.get("frameworkUpdates", {}).get("entityBatchUpdate", {}).get("mutations", []):
         payload = m.get("payload", {})

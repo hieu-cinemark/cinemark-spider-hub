@@ -182,6 +182,7 @@ async def _wait_for_subprocess(
     platform: str | None,
     honor_platform_cancel: bool,
 ) -> int:
+    """Chờ `for_subprocess`."""
     if run_id is None and platform is None:
         return await process.wait()
 
@@ -229,13 +230,24 @@ async def sleep_interruptible(platform: str, seconds: float) -> bool:
 def published_before_stop(request: dict[str, Any], platform: str) -> bool:
     """Message này có được publish trước lần bấm Dừng gần nhất của nền tảng không (xem
     services/task_queue.stopped_at). Vòng Kafka điền published_at từ timestamp của message khi thiếu
-    (consumer/loop.py), nên chỉ job Redis không mang trường này mới không bao giờ bị coi là cũ."""
+    (consumer/loop.py), nên chỉ job Redis không mang trường này mới không bao giờ bị coi là cũ.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     stop_at = stopped_at(platform)
     published_at = request.get("published_at")
     return stop_at is not None and isinstance(published_at, (int, float)) and published_at < stop_at
 
 
 def cancel_requested(*, run_id: str | None = None, platform: str | None = None) -> bool:
+    """Huỷ `requested`.
+
+    Args:
+        run_id: Mã định danh lượt chạy (mặc định `None`).
+        platform: Nền tảng có dữ liệu cần xử lý (mặc định `None`).
+    """
     cache = RedisCache()
     if run_id and cache.exists(CRAWL_JOB_CANCEL_KEY_TMPL.format(run_id=run_id)):
         return True

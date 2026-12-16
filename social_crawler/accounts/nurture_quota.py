@@ -26,6 +26,7 @@ def _quota_key(platform: str, account_key: str, half_day: bool = False) -> str:
 
 
 def already_nurtured_today(redis_cache: RedisCache, platform: str, account_key: str, warming: bool = False) -> bool:
+    """Kiểm tra tài khoản đã dùng lượt chăm sóc trong ngày hay chưa."""
     try:
         return redis_cache.exists(_quota_key(platform, account_key, half_day=warming))
     except Exception as exc:  # noqa: BLE001 - Redis lỗi thì ghi log và coi như chưa có dữ liệu hạn mức, không dừng lượt nuôi
@@ -37,6 +38,13 @@ def already_nurtured_today(redis_cache: RedisCache, platform: str, account_key: 
 
 
 def mark_nurtured_today(redis_cache: RedisCache, platform: str, account_key: str) -> None:
+    """Đánh dấu `nurtured_today`.
+
+    Args:
+        redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis.
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+    """
     try:
         redis_cache.set(_quota_key(platform, account_key), {"ok": True}, ttl_seconds=_QUOTA_TTL_SECONDS)
         redis_cache.set(_quota_key(platform, account_key, half_day=True), {"ok": True}, ttl_seconds=_QUOTA_TTL_SECONDS)

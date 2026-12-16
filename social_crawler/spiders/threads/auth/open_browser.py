@@ -28,6 +28,7 @@ logger = get_logger(__name__)
 
 
 def main() -> None:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     redis_cache = RedisCache()
     with sync_playwright() as pw:
         browser, context, page, account_key = _get_authenticated_context(pw, redis_cache, headless=False)

@@ -42,22 +42,27 @@ from social_crawler.spiders.facebook.features.post_metrics.post_metrics import (
 
 
 def cfg_delay_seconds() -> float:
+    """Đọc giá trị cấu hình `delay_seconds`."""
     return float(get_setting("fb_logged_out_delay_seconds"))
 
 
 def cfg_jitter_seconds() -> float:
+    """Đọc giá trị cấu hình `jitter_seconds`."""
     return float(get_setting("fb_logged_out_jitter_seconds"))
 
 
 def cfg_block_strikes() -> int:
+    """Đọc giá trị cấu hình `block_strikes`."""
     return int(get_setting("fb_logged_out_block_strikes"))
 
 
 def cfg_cooldown_minutes() -> int:
+    """Đọc giá trị cấu hình `cooldown_minutes`."""
     return int(get_setting("fb_logged_out_cooldown_minutes"))
 
 
 def cfg_proxy_ids() -> set[int]:
+    """Đọc giá trị cấu hình `proxy_ids`."""
     return {int(x) for x in str(get_setting("fb_logged_out_proxy_ids")).split(",") if x.strip()}
 
 
@@ -68,6 +73,7 @@ class _ProxyRing:
     """Xoay vòng các proxy dùng được; proxy bị chặn BLOCK_STRIKES lần liền thì nghỉ (khoá Redis có TTL)."""
 
     def __init__(self, cache: RedisCache, proxies: list[ProxyRow]) -> None:
+        """Khởi tạo `_ProxyRing`."""
         self._cache = cache
         self._proxies = [p for p in proxies if not cache.get(PROXY_COOLDOWN_KEY_TMPL.format(proxy_id=p["id"]))]
         self._strikes: dict[int, int] = {}
@@ -77,6 +83,7 @@ class _ProxyRing:
         return bool(self._proxies)
 
     def take(self) -> ProxyRow | None:
+        """Lấy proxy phù hợp từ danh sách được phân cho tác vụ."""
         if not self._proxies:
             return None
         proxy = self._proxies[self._next % len(self._proxies)]
@@ -84,6 +91,7 @@ class _ProxyRing:
         return proxy
 
     def report(self, proxy: ProxyRow, result: FetchResult) -> None:
+        """Ghi nhận kết quả sử dụng proxy cho lần chọn tiếp theo."""
         if result.status not in BLOCKED_STATUSES:
             self._strikes[proxy["id"]] = 0
             return

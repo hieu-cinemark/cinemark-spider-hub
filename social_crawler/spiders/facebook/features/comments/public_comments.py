@@ -30,6 +30,7 @@ class FacebookPublicCommentsSpider(scrapy.Spider):
     def __init__(
         self, post_id=None, post_url=None, max_pages=0, include_replies="true", proxy_id=None, *args, **kwargs
     ):
+        """Khởi tạo `FacebookPublicCommentsSpider`."""
         super().__init__(*args, **kwargs)
         self.post_id = str(post_id)
         self.target_post_id = numeric_post_id(post_id)

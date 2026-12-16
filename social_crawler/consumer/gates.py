@@ -53,7 +53,12 @@ _VN = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def quiet_seconds_left(platform: str, now: datetime | None = None) -> float:
-    """Số giây còn lại của giờ yên lặng nếu `platform` đang trong đó, không thì 0."""
+    """Số giây còn lại của giờ yên lặng nếu `platform` đang trong đó, không thì 0.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
+    """
     window = quiet_hours() if platform in QUIET_PLATFORMS else ""
     if "-" not in window:
         return 0.0
@@ -84,7 +89,11 @@ def _stale_job_hours(lane: str | None = None) -> float:
 def retryable_failure(exc: BaseException) -> bool:
     """Lỗi hạ tầng, bản thân request không sao: cạn proxy hoặc item không publish được. NetworkError/TikTokNetworkError
     riêng của mọi nền tảng đều bọc pool.ProxyPoolExhaustedError mà nó được raise từ đó (xem ví dụ `raise ... from exc`
-    trong comet_graphql_client.py/tiktok/client.py) - kiểm tra __cause__ ở đây giúp phần này không phụ thuộc nền tảng."""
+    trong comet_graphql_client.py/tiktok/client.py) - kiểm tra __cause__ ở đây giúp phần này không phụ thuộc nền tảng.
+
+    Args:
+        exc: Ngoại lệ bắt được.
+    """
     return isinstance(exc, (pool.ProxyPoolExhaustedError, CrawlJobRetryable)) or isinstance(
         exc.__cause__, pool.ProxyPoolExhaustedError
     )
@@ -92,7 +101,11 @@ def retryable_failure(exc: BaseException) -> bool:
 
 def finish_stale_job(request: dict[str, Any]) -> None:
     """Job hết hạn bị bỏ khỏi Kafka: dọn luôn mục pending của nó, không thì dashboard hiện chờ mãi. Redis lỗi không được
-    giết vòng lặp - job vẫn bị bỏ theo đúng ý định."""
+    giết vòng lặp - job vẫn bị bỏ theo đúng ý định.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     try:
         finish_task(request, "skipped", error="stale")
     except Exception as exc:  # noqa: BLE001
@@ -102,7 +115,11 @@ def finish_stale_job(request: dict[str, Any]) -> None:
 def clear_leftover_job_key(platform: str) -> None:
     """Xoá key "job đang chạy" của vòng lặp này còn sót từ tiến trình trước. Tiến trình bị restart/kill giữa job thì
     khối finally (cache.delete(job_key)) không chạy - key không có TTL nên dashboard hiện mãi "Đang thu thập" và nút Dừng
-    không xoá được (28/10/2026). Lúc khởi động, vòng lặp này chưa chạy job nào nên mọi thứ trong key đều là đồ cũ."""
+    không xoá được (28/10/2026). Lúc khởi động, vòng lặp này chưa chạy job nào nên mọi thứ trong key đều là đồ cũ.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     cache = RedisCache()
     key = crawl_job_key(platform)
     job = cache.get(key)
@@ -112,6 +129,7 @@ def clear_leftover_job_key(platform: str) -> None:
 
 
 def stale_facebook_job(platform: str, request: dict[str, Any], timestamp_ms: int | None) -> bool:
+    """Kiểm tra tác vụ Facebook đã quá thời gian có thể xử lý hay chưa."""
     if platform != "facebook" or not timestamp_ms:
         return False
     if request.get("type") not in (None, "search"):
@@ -135,7 +153,11 @@ async def poll_paused(consumer: AIOKafkaConsumer, timeout_ms: int) -> None:
 
 
 def hour_capped_account(platform: str) -> str | None:
-    """Tài khoản active (không chạy theo làn) nếu nó đã chạm trần request của giờ hiện tại (services/search_budget.py)."""
+    """Tài khoản active (không chạy theo làn) nếu nó đã chạm trần request của giờ hiện tại (services/search_budget.py).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     if platform not in META_PLATFORMS:
         return None
     cache = RedisCache()
@@ -155,6 +177,7 @@ FOREIGN_SKIP_MAX_SECONDS = float(os.getenv("CONSUMER_FOREIGN_SKIP_MAX_SECONDS", 
 
 
 async def yield_partitions_while_no_account(consumer: AIOKafkaConsumer, platform: str) -> None:
+    """Nhường quyền xử lý phân vùng khi tiến trình chưa có tài khoản khả dụng."""
     lane = lanes.current_lane()
     if platform != "facebook" or lane is None:
         return
@@ -182,6 +205,7 @@ PUBLIC_HOLD_POLL_MS = 60_000
 
 
 def facebook_search_waiting() -> bool:
+    """Kiểm tra hàng đợi còn tác vụ tìm kiếm Facebook đang chờ hay không."""
     if not get_setting("fb_public_yield_to_search"):
         return False
     oldest = time.time() - _stale_job_hours() * 3600

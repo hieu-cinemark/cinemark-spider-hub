@@ -19,7 +19,11 @@ def build_search_query(keyword: str) -> str:
     không") - tìm kiểu "Iron Man" không gặp vấn đề trùng này, và "Phim Iron Man" đọc kỳ
     cục. TikTok hoàn toàn không gọi hàm này: tìm kiếm của nó dựa trên hashtag (xem
     TikTokCommentClient/resolve_hashtag), vốn từ chối thẳng khoảng trắng/dấu - không có
-    chuỗi query nào để thêm chữ vào trước."""
+    chuỗi query nào để thêm chữ vào trước.
+
+    Args:
+        keyword: Từ khoá cần xử lý.
+    """
     stripped = keyword.strip()
     if not stripped or stripped.isascii() or stripped.lower().startswith("phim "):
         return stripped

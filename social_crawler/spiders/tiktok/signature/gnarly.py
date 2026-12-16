@@ -1,60 +1,69 @@
-import base64
+"""Tính header X-Gnarly ở local (xem signature/README.md).
+
+Đã gộp phần dùng chung sang `common.py` (16/12/2026) - `b64_custom`, `js_utf8`, bộ sinh số ngẫu nhiên, công
+thức chèn khoá và `f8` nay chỉ có một bản, dùng chung với `dynosaur.py`. Trước đây mỗi module tự cache một
+`f8`, nên hai chữ ký của CÙNG một request khai hai dấu vân tay thiết bị khác nhau - một trình duyệt thật
+không bao giờ làm vậy.
+
+KHÔNG đổi thuật toán: sai một bit là TikTok trả 200 body rỗng. Hành vi từng byte được khoá bằng
+tests/test_tiktok_signature_golden.py.
+"""
+
+from __future__ import annotations
+
 import hashlib
-import math
-import secrets
 import struct
 import time
 
+from social_crawler.constants.tiktok import (
+    SIGNER_CANVAS,
+    SIGNER_ENVCODE,
+    SIGNER_SCM_VERSION,
+    SIGNER_VERSION,
+)
 from social_crawler.spiders.tiktok.signature.cipher import ChachaCipher
+from social_crawler.spiders.tiktok.signature.common import (
+    SignerRandom,
+    b64_custom,
+    calc_insert_pos,
+    js_utf8,
+    session_value,
+)
 
-prng_state = None
-prng_pos = 0
+__all__ = [
+    "b64_custom",
+    "build_fields",
+    "calc_insert_pos",
+    "gen_key",
+    "get_X_Gnarly",
+    "get_x_gnarly",
+    "js_utf8",
+    "pack_uint_be",
+    "session_value",
+]
 
-
-def prng_init():
-    global prng_state, prng_pos
-    ts_ms = int(time.time() * 1000)
-    prng_state = [
-        2517678443,
-        2718276124,
-        3212677781,
-        2633865432,
-        217618912,
-        2931180889,
-        1498001188,
-        2157053261,
-        211147047,
-        185100057,
-        2903579748,
-        3732962506,
-        0xFFFFFFFF & ts_ms,
-        secrets.randbelow(4294967296),
-        secrets.randbelow(4294967296),
-        secrets.randbelow(4294967296),
-    ]
-    prng_pos = 0
+# Một bộ sinh số ngẫu nhiên riêng của bộ ký này (không trộn dòng với dynosaur) - xem common.SignerRandom.
+_RNG = SignerRandom()
 
 
-def prng_next_float():
-    global prng_pos
-    if prng_state is None:
-        prng_init()
-    block = ChachaCipher.block(prng_state, 8)
-    hi = block[prng_pos]
-    lo = (block[prng_pos + 8] & 0xFFFFFFF0) >> 11
-    if prng_pos == 7:
-        prng_state[12] = (prng_state[12] + 1) & 0xFFFFFFFF
-        prng_pos = 0
-    else:
-        prng_pos += 1
-    return (hi + 4294967296 * lo) / (2**53)
+def prng_init() -> None:
+    """Nạp lại bộ sinh số ngẫu nhiên của X-Gnarly từ đồng hồ hiện tại + 3 từ `secrets`."""
+    _RNG.reset()
 
 
-def prng_next_u32():
-    return int(prng_next_float() * 4294967296)
+def prng_next_u32() -> int:
+    """Một số 32-bit của bộ sinh số ngẫu nhiên (đơn vị của khoá mã hoá)."""
+    return _RNG.next_u32()
 
 
-def prng_shuffle(items, seed):
+def gen_key() -> tuple[list[int], bytes]:
+    """Khoá của một chữ ký: (12 từ 32-bit, 48 byte little-endian). Xem common.SignerRandom.gen_key."""
+    return _RNG.gen_key()
+
+
+def prng_shuffle(items: list[int], seed: int) -> None:
+    """Xáo trộn `items` tại chỗ bằng bộ sinh số tuyến tính 32-bit - thứ tự trường trong payload X-Gnarly phụ
+    thuộc `f8`, nên sai thứ tự là TikTok từ chối (200 body rỗng)."""
     state = int(seed) & 0xFFFFFFFF
     for i in range(len(items) - 1, 0, -1):
         state = (1664525 * state + 1013904223) & 0xFFFFFFFF
@@ -62,47 +71,9 @@ def prng_shuffle(items, seed):
         items[i], items[j] = items[j], items[i]
 
 
-def js_utf8(text):
-    text = str(text)
-    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
-
-
-_session_value = None
-
-
-def session_value():
-    global _session_value
-    if _session_value is None:
-        rng = secrets.SystemRandom()
-        _session_value = math.floor(abs(((int(time.time() * 1000) + rng.random() + rng.random()) * 1000) % 2147483648))
-    return _session_value
-
-
-def gen_key():
-    words = [prng_next_u32() for _ in range(12)]
-    raw = bytearray()
-    for w in words:
-        raw.extend(struct.pack("<I", w))
-    return words, raw
-
-
-def calc_insert_pos(key_bytes, cipher_bytes):
-    pos = 0
-    mod = len(cipher_bytes) + 1
-    for b in key_bytes:
-        pos = (pos + b) % mod
-    for b in cipher_bytes:
-        pos = (pos + b) % mod
-    return pos
-
-
-def b64_custom(data: bytes) -> str:
-    std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
-    alt = "u09tbS3UvgDEe6r-ZVMXzLpsAohTn7mdINQlW412GqBjfYiyk8JORCF5/xKHwacP="
-    return base64.b64encode(data).decode("latin-1").translate(str.maketrans(std, alt))
-
-
-def pack_uint_be(val):
+def pack_uint_be(val: int) -> bytes:
+    """Số 32-bit big-endian, hoặc chỉ 2 byte khi nhỏ hơn 0xFE01 (đánh dấu độ dài kiểu TLS: 2 byte là đủ cho
+    giá trị nhỏ, còn 2 byte lớn thì đọc thành 4 byte)."""
     val = int(val) & 0xFFFFFFFF
     return struct.pack(">H", val) if val < 0xFE01 else struct.pack(">I", val)
 
@@ -113,10 +84,10 @@ def build_fields(
     ua,
     ts,
     f8,
-    canvas=2316120563,
-    version="5.3.2",
-    scm_ver="1.0.0.417",
-    envcode=65,
+    canvas=SIGNER_CANVAS,
+    version=SIGNER_VERSION,
+    scm_ver=SIGNER_SCM_VERSION,
+    envcode=SIGNER_ENVCODE,
     flag=0,
     flag_32=0,
     flag_125=0,
@@ -124,9 +95,12 @@ def build_fields(
     field15_mode=2,
     digests=None,
 ):
-    """Dựng bảng trường (đánh số) của payload X-Gnarly: băm md5 của truy vấn, body và User-Agent (hoặc dùng `digests`
-    truyền sẵn), thời gian, mã môi trường, các cờ, canvas và phiên bản webmssdk (mặc định 5.3.2). `get_x_gnarly` mã
-    hoá bảng này."""
+    """Dựng bảng trường (đánh số) của payload X-Gnarly: băm md5 của truy vấn, body và User-Agent (hoặc dùng
+    `digests` truyền sẵn), thời gian, mã môi trường, các cờ, canvas và phiên bản webmssdk. `get_x_gnarly` mã
+    hoá bảng này.
+
+    Hai trường checksum bù nhau: `obj[16]` là XOR của mọi trường 1..15 (với trường chuỗi chỉ lấy 4 byte đầu),
+    `obj[0]` là XOR của mọi trường *nguyên* 1..16."""
     digests = digests or {}
 
     def md5(name, text):
@@ -182,21 +156,30 @@ def build_fields(
     return bytes(buf)
 
 
-def get_x_gnarly(
-    query: str, x_dynosaur: str = "", ms_token: str = "", user_agent: str = "", body: str = "", **kwargs
-) -> str:
-    """Tính chuỗi header X-Gnarly cho một truy vấn: dựng payload bằng `build_fields` rồi mã hoá bằng `ChachaCipher`.
-    Các tham số trong `kwargs` (`timestamp`, `f8`, `canvas`, `version`...) cho phép cố định phần ngẫu nhiên/thời
-    gian khi kiểm thử; sai MỘT bit là TikTok trả 200 body rỗng."""
+def get_x_gnarly(query: str, user_agent: str = "", body: str = "", **kwargs) -> str:
+    """Tính chuỗi header X-Gnarly cho một truy vấn: dựng payload bằng `build_fields` rồi mã hoá bằng
+    `ChachaCipher`.
+
+    X-Dynosaur và msToken KHÔNG phải tham số ở đây: chúng chỉ vào chữ ký qua chuỗi `query` mà chỗ gọi đã
+    ghép sẵn trước khi gọi (xem client.TikTokClient._request_once).
+
+    `kwargs` (`timestamp`, `f8`, `canvas`, `version`, `key_words`...) cho phép cố định phần ngẫu nhiên/thời
+    gian khi kiểm thử; đường crawl thật luôn truyền `f8` của danh tính để hai bộ ký khai cùng dấu vân tay."""
+    for removed in ("x_dynosaur", "ms_token"):
+        if removed in kwargs:
+            raise TypeError(
+                f"get_x_gnarly() no longer accepts {removed!r}: append X-Dynosaur/msToken to `query` before signing"
+            )
+
     ts = kwargs.get("timestamp", int(time.time()))
     f8 = int(kwargs["f8"]) if "f8" in kwargs else session_value()
     flag = kwargs.get("security_flag", 0)
-    envcode = kwargs.get("envcode", 65)
+    envcode = kwargs.get("envcode", SIGNER_ENVCODE)
     flag_32 = kwargs.get("flag_32", kwargs.get("fixed_32", kwargs.get("ixr", 0) + kwargs.get("ifr", 0)))
     flag_125 = kwargs.get("flag_125", kwargs.get("fixed_125", kwargs.get("txr", 0) + kwargs.get("tfr", 0)))
-    canvas = kwargs.get("canvas", 2316120563)
-    version = kwargs.get("version", "5.3.2")
-    scm_ver = kwargs.get("scm_version", "1.0.0.417")
+    canvas = kwargs.get("canvas", SIGNER_CANVAS)
+    version = kwargs.get("version", SIGNER_VERSION)
+    scm_ver = kwargs.get("scm_version", SIGNER_SCM_VERSION)
 
     payload = build_fields(
         query=query,
@@ -217,7 +200,7 @@ def get_x_gnarly(
     if kwargs.get("key_words") is None:
         key_words, key_bytes = gen_key()
     else:
-        key_words = [int(w) & 0xFFFFFFFF for w in kwargs["key_words"]]
+        key_words = [int(word) & 0xFFFFFFFF for word in kwargs["key_words"]]
         if len(key_words) < 12:
             key_words.extend([0] * (12 - len(key_words)))
         elif len(key_words) > 12:
@@ -225,9 +208,9 @@ def get_x_gnarly(
         key_bytes = struct.pack("<12I", *key_words)
 
     cipher = ChachaCipher(key_words).encrypt(payload)
-    pos = calc_insert_pos(key_bytes, cipher)
+    position = calc_insert_pos(key_bytes, cipher)
 
-    packed = cipher[:pos] + key_bytes + cipher[pos:]
+    packed = cipher[:position] + key_bytes + cipher[position:]
     return b64_custom(b"\x4b" + packed)
 
 
@@ -236,5 +219,8 @@ get_X_Gnarly = get_x_gnarly
 
 if __name__ == "__main__":
     query = "aid=1988&app_name=tiktok_web"
-    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/152.0.0.0 Safari/537.36"
+    )
     print(get_x_gnarly(query, user_agent=ua))

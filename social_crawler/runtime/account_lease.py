@@ -77,6 +77,7 @@ def _ident(platform: str, account_key: str | None) -> tuple[str, str] | None:
 
 
 def _renew_loop(held: _Held) -> None:
+    """Gia hạn `loop`."""
     last_ok = time.monotonic()
     while not held.stop.wait(RENEW_EVERY_SECONDS):
         try:
@@ -99,6 +100,7 @@ def _renew_loop(held: _Held) -> None:
 
 
 def acquire(platform: str, account_key: str | None, operation: str, cache: RedisCache | None = None) -> None:
+    """Giữ quyền sử dụng một tài khoản cho tác vụ."""
     ident = _ident(platform, account_key)
     if ident is None:
         return
@@ -131,6 +133,12 @@ def acquire(platform: str, account_key: str | None, operation: str, cache: Redis
 
 
 def release(platform: str, account_key: str | None) -> None:
+    """Giải phóng quyền sử dụng tài khoản khi tác vụ hoàn tất.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+    """
     ident = _ident(platform, account_key)
     if ident is None:
         return
@@ -166,6 +174,7 @@ def holder(platform: str, account_key: str | None, cache: RedisCache | None = No
 
 @contextmanager
 def hold(platform: str, account_key: str | None, operation: str, cache: RedisCache | None = None) -> Iterator[None]:
+    """Giữ quyền sử dụng tài khoản trong vòng đời khối xử lý."""
     acquire(platform, account_key, operation, cache)
     try:
         yield
@@ -174,6 +183,7 @@ def hold(platform: str, account_key: str | None, operation: str, cache: RedisCac
 
 
 def _release_all() -> None:
+    """Giải phóng `all`."""
     with _lock:
         held_now = list(_held.values())
         _held.clear()

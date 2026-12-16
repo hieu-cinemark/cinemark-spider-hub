@@ -62,7 +62,11 @@ def looks_logged_out(url: str, platform: str) -> bool:
 def checkpointed(page) -> bool:
     """Facebook / Instagram đẩy sang /checkpoint/ (xác minh danh tính, khoá tạm) - có khi ngay lúc mở trang, có khi giữa
     lượt (2026-10-22: isavonucomu81 vào được bảng tin rồi bị đẩy sang checkpoint lúc like). Cookie vẫn còn nên
-    session_alive() không bắt được; không có nút like / link bài ở đó nên trước đây bị báo nhầm là nurture_ui_changed."""
+    session_alive() không bắt được; không có nút like / link bài ở đó nên trước đây bị báo nhầm là nurture_ui_changed.
+
+    Args:
+        page: Trang đang được xử lý.
+    """
     return "/checkpoint" in (page.url or "").lower()
 
 

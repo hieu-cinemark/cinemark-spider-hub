@@ -57,7 +57,7 @@ def enabled_platforms() -> list[str]:
     names = [name.strip() for name in raw.split(",") if name.strip()]
     unknown = [name for name in names if name not in PLATFORM_CONSUMER_GROUPS]
     if unknown:
-        raise ValueError(f"CRAWLER_PLATFORMS has unknown platforms: {unknown}")
+        raise ValueError(f"CRAWLER_PLATFORMS chứa nền tảng chưa được hỗ trợ: {unknown}")
     return names or list(PLATFORM_CONSUMER_GROUPS)
 
 
@@ -118,6 +118,7 @@ CRAWL_OUTCOME_CANCELLED_EXIT_CODE = 93
 
 
 def raise_for_returncode(returncode: int, context: str) -> None:
+    """Phân loại mã thoát của tiến trình thu thập để bên gọi xử lý đúng trạng thái."""
     if returncode == PROXY_EXHAUSTED_EXIT_CODE:
         logger.warning("subprocess_proxy_exhausted", context=context, returncode=returncode)
         raise pool.ProxyPoolExhaustedError(context)
@@ -170,7 +171,11 @@ CRAWL_JOB_KEY_TMPL = "crawl_job:{platform}"
 def crawl_job_key(platform: str) -> str:
     """Key "job đang chạy" mà dashboard đọc. Làn Facebook thứ 2 trở đi (services/lanes.py) có key riêng
     crawl_job:facebook:lane<N> (25/10/2026) - trước đó hai làn ghi đè cùng một key, làn xong trước xoá nó trong khi làn
-    kia vẫn chạy, nên dashboard không hiện job Facebook nào đang chạy. cinemark-api đọc cả các key làn."""
+    kia vẫn chạy, nên dashboard không hiện job Facebook nào đang chạy. cinemark-api đọc cả các key làn.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     from social_crawler.runtime.lanes import current_lane, worker_lane
 
     if platform == "facebook_public":
@@ -214,6 +219,7 @@ JOB_CANCEL_KILL_GRACE_SECONDS = 10.0
 
 
 def mark_refresh_result(run_id: str | None, *, ok: bool) -> None:
+    """Đánh dấu `refresh_result`."""
     if not run_id:
         return
     RedisCache().set(

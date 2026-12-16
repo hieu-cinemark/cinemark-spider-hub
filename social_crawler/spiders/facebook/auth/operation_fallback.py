@@ -43,10 +43,12 @@ def allowed_url(url: str, *, asset: bool = False) -> bool:
 
 class ScriptParser(HTMLParser):
     def __init__(self):
+        """Khởi tạo `ScriptParser`."""
         super().__init__()
         self.urls = []
 
     def handle_starttag(self, tag, attrs):
+        """Xử lý `starttag`."""
         if tag == "script" and (src := dict(attrs).get("src")):
             self.urls.append(src)
 
@@ -66,6 +68,7 @@ class V8Operations:
     dữ liệu tài khoản hay mạng vào JS. Dùng xong phải gọi `close`."""
 
     def __init__(self):
+        """Khởi tạo `V8Operations`."""
         from facebook_gql_scraper.facebookOperationDiscovery import _RUNTIME
         from py_mini_racer import MiniRacer
 
@@ -133,7 +136,11 @@ class V8Operations:
         return json.loads(result)
 
     def collect(self, source: str) -> dict[str, str] | None:
-        """None nghĩa là isolate này không được chạy thêm gì; bên gọi giữ những gì đã tìm được."""
+        """None nghĩa là isolate này không được chạy thêm gì; bên gọi giữ những gì đã tìm được.
+
+        Args:
+            source: Nguồn của dữ liệu hoặc yêu cầu.
+        """
         from py_mini_racer import JSEvalException
 
         try:

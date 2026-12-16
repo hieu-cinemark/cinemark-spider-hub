@@ -60,7 +60,13 @@ def pause() -> None:
 
 
 def android_params(video_id: str, cursor: int, comment_id: str = "") -> dict[str, str]:
-    """Bộ tham số kiểu data-miner (_get_mobile_params + _mobile_comment_params)."""
+    """Bộ tham số kiểu data-miner (_get_mobile_params + _mobile_comment_params).
+
+    Args:
+        video_id: Mã định danh video.
+        cursor: Con trỏ để tiếp tục từ lần đọc trước.
+        comment_id: Mã định danh bình luận (mặc định `''`).
+    """
     params = {
         "aid": "1233",
         "app_name": "tiktok_web",
@@ -104,7 +110,13 @@ def android_params(video_id: str, cursor: int, comment_id: str = "") -> dict[str
 
 
 def web_params(video_id: str, cursor: int, comment_id: str = "") -> dict[str, str]:
-    """Tham số web của spider-hub (giống TikTokCommentClient + TikTokClient._request_once), danh tính synthetic."""
+    """Tham số web của spider-hub (giống TikTokCommentClient + TikTokClient._request_once), danh tính synthetic.
+
+    Args:
+        video_id: Mã định danh video.
+        cursor: Con trỏ để tiếp tục từ lần đọc trước.
+        comment_id: Mã định danh bình luận (mặc định `''`).
+    """
     referer = f"https://www.tiktok.com/@_/video/{video_id}"
     params = {
         **STATIC_PARAMS,
@@ -205,6 +217,7 @@ def call(session, url: str, ua: str, referer: str) -> dict:
 def run_variant(
     name: str, video_id: str, pages: int, builder, ua: str, impersonate: str, use_dynosaur: bool, mint: bool
 ) -> list[tuple[str, dict]]:
+    """Chạy `variant`."""
     print(f"\n=== Biến thể {name} ===")
     session = cr.Session(impersonate=impersonate)
     ms_token = mint_ms_token(session, ua) if mint else fake_ms_token()
@@ -231,6 +244,7 @@ def run_variant(
 
 
 def main() -> None:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--video-id", default=DEFAULT_VIDEO_ID)
     parser.add_argument("--pages", type=int, default=2)

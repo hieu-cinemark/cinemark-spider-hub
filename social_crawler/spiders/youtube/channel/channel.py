@@ -16,7 +16,11 @@ from ..shared.parsers import find_tab_by_url_suffix, join_runs
 def _extract_lockup_video(lockup: dict) -> dict | None:
     """Đọc một video trong lưới kênh ở dạng `lockupViewModel` mới
     (YouTube đang chuyển lưới kênh/playlist sang mô hình component này;
-    nó thay cho dạng cũ `videoRenderer`/`gridVideoRenderer`)."""
+    nó thay cho dạng cũ `videoRenderer`/`gridVideoRenderer`).
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     if lockup.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
         return None
     video_id = lockup.get("contentId")
@@ -45,6 +49,7 @@ def _extract_lockup_video(lockup: dict) -> dict | None:
 
 
 def extract_video_items(items: list[dict]) -> list[dict]:
+    """Trích xuất `video_items`."""
     videos = []
     for item in items:
         content = item.get("richItemRenderer", {}).get("content", {}) or item

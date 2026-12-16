@@ -46,7 +46,11 @@ def proxy_for_port(port: int) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Gửi một request dò qua proxy của cổng đã chọn, rút gọn vân tay nhận được kèm thông tin máy, rồi ghi ra file JSON."""
+    """Gửi một request dò qua proxy của cổng đã chọn, rút gọn vân tay nhận được kèm thông tin máy, rồi ghi ra file JSON.
+
+    Args:
+        argv: Danh sách đối số dòng lệnh (mặc định `None`).
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--proxy-port", type=int, required=True)
     parser.add_argument(

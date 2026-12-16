@@ -5,6 +5,7 @@ from enum import StrEnum
 
 GRAPHQL_URL = "https://www.facebook.com/api/graphql/"
 
+
 class FacebookEntityType(StrEnum):
     """Các giá trị `__typename` GraphQL của Facebook mà project này rẽ nhánh trực tiếp. Không
     đầy đủ - chỉ những cái có xử lý riêng ở đâu đó trong extract.py."""
@@ -14,6 +15,7 @@ class FacebookEntityType(StrEnum):
     PHOTO = "Photo"
     VIDEO = "Video"
     HASHTAG = "Hashtag"
+
 
 # Node id của loại reaction trên Facebook là một id số cố định, giống nhau trên mọi tài
 # khoản/ngôn ngữ - khác với top_reactions[].node.localized_name, vốn trả về theo ngôn ngữ

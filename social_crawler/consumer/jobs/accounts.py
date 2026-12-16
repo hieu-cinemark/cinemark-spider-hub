@@ -31,7 +31,11 @@ async def _refresh_tiktok_identity(request: dict[str, Any]) -> None:
     """Bản tương đương của _refresh_token bên dưới cho TikTok, nhưng có dạng khác: không có
     cache token GraphQL nào để bắt lại. Restore / bước tiếp theo sau import cookie dùng lại
     cùng phần theo dõi job/huỷ, rồi chạy tiktok/auth/bootstrap.py trên một dòng
-    platform_accounts đã ghim (device_id/odinId từ cookie đã lưu)."""
+    platform_accounts đã ghim (device_id/odinId từ cookie đã lưu).
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     account_id = request.get("account_id")
     account_key = request.get("account_key")
     args = [PYTHON_BIN, "-m", "social_crawler.spiders.tiktok.auth.bootstrap"]
@@ -90,7 +94,11 @@ async def _refresh_token(request: dict[str, Any]) -> None:
     (không chỉ suy ra từ tên module) vì refresh_tracker của cinemark-api đọc dần đúng file
     log này và khớp theo "token_refresh_{started,finished,failed} ... platform=<x>" để biết
     khi nào một lần refresh kích hoạt từ dashboard đã xong - xem
-    cinemark-api/app/services/refresh_tracker.py."""
+    cinemark-api/app/services/refresh_tracker.py.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     platform = request.get("platform", "facebook")
     if platform == "tiktok":
         await _refresh_tiktok_identity(request)
@@ -165,7 +173,11 @@ async def _import_cookies(request: dict[str, Any]) -> None:
     Dùng lại token_refresh_{started,finished,failed} - không phải tên event mới - để
     refresh_tracker.py của cinemark-api và RefreshLogPanel/TokenStatusBadge có sẵn trên
     dashboard hiển thị tiến độ lượt chạy này theo đúng cách đã làm với lần refresh thường,
-    không cần nối thêm gì ở frontend."""
+    không cần nối thêm gì ở frontend.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     platform = request.get("platform", "facebook")
     account_key = request.get("account_key")
     cookies_json = request.get("cookies")

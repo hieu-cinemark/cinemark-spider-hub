@@ -11,7 +11,6 @@ from social_crawler.spiders.tiktok import client as tiktok_client
 from social_crawler.spiders.tiktok.features.channel_videos import search as channel_module
 from social_crawler.spiders.tiktok.features.comments import comments as comments_module
 from social_crawler.spiders.tiktok.features.hashtag_search import search as hashtag_module
-from social_crawler.spiders.tiktok.features.search import search as keyword_module
 
 
 class StubKafka:
@@ -35,6 +34,15 @@ def _no_lease(monkeypatch):
     monkeypatch.setattr(tiktok_client, "_provider_configured", lambda key: True)
     for module in (hashtag_module, comments_module, channel_module):
         monkeypatch.setattr(module, "get_setting", lambda key: 3)
+    # Đường TÀI KHOẢN tra pool trong DB trước đường khách (xem _crawl_with_best_identity); test này chỉ
+    # quan tâm chuyện lane không xin được cổng nên không được chạm D1. "Không có tài khoản nào" là đúng
+    # hoàn cảnh cần dựng: spider phải đi tiếp sang đường khách rồi mới requeue vì hết cổng.
+    from social_crawler.runtime import pool as tiktok_pool
+    from social_crawler.spiders.tiktok.auth import accounts as tiktok_accounts
+
+    monkeypatch.setattr(tiktok_accounts, "get_accounts", lambda platform: [])
+    monkeypatch.setattr(tiktok_accounts, "list_enabled_accounts", lambda *a, **k: [])
+    monkeypatch.setattr(tiktok_pool, "has_enabled_accounts", lambda platform: False)
     for module in (hashtag_module, comments_module):
         monkeypatch.setattr(module, "enable_dedupe_cache", lambda log: None)
 
@@ -59,7 +67,7 @@ def no_telegram(monkeypatch):
             )[1],
         )
 
-    for module in (hashtag_module, comments_module, channel_module, keyword_module):
+    for module in (hashtag_module, comments_module, channel_module):
         spy(module)
     return sent
 
@@ -76,16 +84,6 @@ def _run(spider) -> int:
 
 def test_hashtag_spider_requeues_without_telegram(no_telegram):
     spider = hashtag_module.TikTokHashtagSearchSpider(hashtag="movie")
-    spider._kafka = StubKafka()
-    assert _run(spider) == PROXY_EXHAUSTED_EXIT_CODE
-    assert no_telegram == []
-
-
-def test_keyword_spider_requeues_without_telegram(monkeypatch, no_telegram):
-    monkeypatch.setattr(keyword_module, "RedisCache", lambda: StubCache())
-    monkeypatch.setattr(keyword_module.search_pause, "is_paused", lambda cache: False)
-    monkeypatch.setattr(keyword_module.search_pause, "claim_slot", lambda cache: True)
-    spider = keyword_module.TikTokKeywordSearchSpider(keyword="movie")
     spider._kafka = StubKafka()
     assert _run(spider) == PROXY_EXHAUSTED_EXIT_CODE
     assert no_telegram == []

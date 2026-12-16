@@ -35,7 +35,11 @@ def pause(reason: str, cache: RedisCache | None = None) -> None:
 
 
 def claim_slot(cache: RedisCache | None = None) -> bool:
-    """True khi được phép bắt đầu một lượt tìm (đã qua MIN_GAP_SECONDS từ lượt trước, nguyên tử)."""
+    """True khi được phép bắt đầu một lượt tìm (đã qua MIN_GAP_SECONDS từ lượt trước, nguyên tử).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     return MIN_GAP_SECONDS <= 0 or (cache or RedisCache()).add_if_new(GAP_KEY, MIN_GAP_SECONDS)
 
 

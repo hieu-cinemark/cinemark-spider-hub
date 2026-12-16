@@ -64,7 +64,11 @@ def load_exported_cookies(raw: str) -> dict[str, str] | list[dict] | str:
     danh sách cookie Playwright) *hoặc* một header Cookie thô (`c_user=...; xs=...`). Người
     vận hành dashboard chép từ tab Network của DevTools thường hơn là xuất file .json;
     bootstrap.py trước đây json.loads file vô điều kiện và crash với JSONDecodeError ở ký tự 0
-    với các chuỗi header đó."""
+    với các chuỗi header đó.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     text = (raw or "").strip().lstrip("\ufeff")
     if not text:
         raise RuntimeError("Cookie import was empty.")
@@ -91,7 +95,11 @@ def parse_cookie_header(raw: str) -> dict[str, str]:
     """Parse một chuỗi header `Cookie:` thô (thứ dễ chép nhất từ DevTools của trình duyệt ->
     tab Network -> chuột phải vào một request facebook.com -> Copy -> Copy as cURL / Copy
     request headers), ví dụ
-    "c_user=123; xs=abc; datr=xyz" -> {"c_user": "123", "xs": "abc", "datr": "xyz"}."""
+    "c_user=123; xs=abc; datr=xyz" -> {"c_user": "123", "xs": "abc", "datr": "xyz"}.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     cookies = {}
     for part in raw.split(";"):
         part = part.strip()
@@ -312,7 +320,11 @@ def import_cookies(cookies: dict[str, str] | list[dict] | str, account: str | No
 
 
 def extract_facebook_user_agent(cookies: dict[str, str]) -> str | None:
-    """Giữ danh tính đã nhập; độ tương thích được kiểm trước khi gửi request Facebook."""
+    """Giữ danh tính đã nhập; độ tương thích được kiểm trước khi gửi request Facebook.
+
+    Returns:
+        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
+    """
     return extract_user_agent(cookies, upgrade=False)
 
 
@@ -366,7 +378,12 @@ def ensure_session_current(cache, account: str) -> str:
       session_setup_blocked: lỗi DB thì chặn).
 
     cookie_db_sync ghi cookie xoay về DB mà không đổi updated_at, nên updated_at mới hơn mốc phiên nghĩa là người vận hành vừa
-    đưa cookie mới."""
+    đưa cookie mới.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account: Tài khoản dùng cho thao tác.
+    """
     from social_crawler.constants.facebook import DEFAULT_ACCOUNT_KEY
     from social_crawler.db import account_events
     from social_crawler.db.accounts import get_account_by_key

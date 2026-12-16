@@ -27,6 +27,7 @@ __all__ = ["main", "run"]
 def main() -> None:
     # Trang Nhật ký + cảnh báo lỗi crawl của dashboard đọc file này (cinemark-api GET
     # /logs/spider-hub). CONSUMER_LOG_FILE để đổi chỗ, đặt rỗng để tắt.
+    """Chạy điểm vào của công cụ dòng lệnh."""
     log_file = os.getenv("CONSUMER_LOG_FILE", str(REPO_ROOT / "consumer.log"))
     if log_file:
         enable_file_logging(log_file)

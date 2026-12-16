@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import time
 import unicodedata
 import zlib
@@ -19,7 +18,6 @@ from social_crawler.consumer.common import (
     SCRAPY_BIN,
     SPIDER_BY_PLATFORM,
     TIKTOK_HASHTAG_SPIDER,
-    TIKTOK_KEYWORD_SPIDER,
     CrawlJobFailed,
     CrawlJobRetryable,
     CrawlJobSkipped,
@@ -30,9 +28,7 @@ from social_crawler.consumer.common import (
 )
 from social_crawler.consumer.process import run_subprocess
 from social_crawler.consumer.sessions import ensure_facebook_session, ensure_threads_session
-from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import deep_cursor, lanes, search_budget
-from social_crawler.spiders.tiktok import search_pause
 
 DEFAULT_SWEEP_DAYS = 60  # khoảng 2 tháng
 
@@ -71,7 +67,11 @@ LANES = ("fresh", "deep")
 
 
 def _facebook_lane_args(request: dict[str, Any]) -> list[str]:
-    """Tham số spider cho job có lane. Job đào mà từ khoá đã hết việc (đào xong, chưa tới ngày quét lại) -> bỏ qua."""
+    """Tham số spider cho job có lane. Job đào mà từ khoá đã hết việc (đào xong, chưa tới ngày quét lại) -> bỏ qua.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     lane = request["lane"]
     args = ["-a", f"budget_share={lane}"]
     if lane == "fresh":
@@ -113,7 +113,11 @@ def _sweep_days_for(request: dict[str, Any]) -> int:
     """facebook_search nên quét bao nhiêu ngày. Spider neo các khoảng thời gian ở end_date
     (hoặc hôm nay) và lùi lại sweep_days (xem date_windows). Một khoảng ngày người dùng chọn
     được quy ra số ngày đó thay vì một query không lọc duy nhất mà Facebook sẽ giới hạn.
-    Không có khoảng ngày - DEFAULT_SWEEP_DAYS."""
+    Không có khoảng ngày - DEFAULT_SWEEP_DAYS.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     start_raw, end_raw = request.get("start_date"), request.get("end_date")
     if start_raw and end_raw:
         start, end = date.fromisoformat(start_raw), date.fromisoformat(end_raw)
@@ -127,31 +131,23 @@ def _sweep_days_for(request: dict[str, Any]) -> int:
     return DEFAULT_SWEEP_DAYS if full_turn else DAILY_SWEEP_DAYS
 
 
-# TikTok (16/11/2026, người vận hành chọn): mỗi job chạy CẢ feed hashtag lẫn tìm kiếm từ khoá cho cùng một cụm rồi gộp kết quả -
-# "#BoSuaBay" còn tìm "Bo Sua Bay", "Bò Sữa Bay" còn đọc #bosuabay. Hai spider dùng chung tập video đã gửi (SEEN_POSTS_KEY) nên
-# video trùng giữa hai đường không bị gửi lại. Job BFS (bước nhảy hashtag liên quan) giữ chỉ hashtag. Bật/tắt: proxy_settings
-# .tiktok_combine_search (dashboard › Settings › Proxy), đọc mỗi job.
-def _combine_enabled() -> bool:
-    try:
-        return bool(get_setting("tiktok_combine_search"))
-    except Exception:  # noqa: BLE001 - không đọc được cấu hình thì giữ mặc định (bật)
-        return True
-
-
 def tiktok_hashtag_from_text(text: str) -> str:
-    """ "Bò Sữa Bay" -> "bosuabay": bỏ dấu (đ -> d), bỏ ký tự không phải chữ/số, chữ thường - đúng dạng hashtag TikTok."""
+    """"Bò Sữa Bay" -> "bosuabay": bỏ dấu (đ -> d), bỏ ký tự không phải chữ/số, chữ thường - đúng dạng hashtag TikTok.
+
+    Args:
+        text: Văn bản đầu vào.
+    """
     folded = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
     return "".join(ch for ch in folded if ch.isascii() and ch.isalnum()).lower()
 
 
-def tiktok_search_text_from_hashtag(tag: str) -> str:
-    """ "#BoSuaBay" -> "Bo Sua Bay" (tách chữ hoa liền nhau); hashtag viết thường giữ nguyên - tìm kiếm TikTok vẫn khớp."""
-    tag = tag.lstrip("#").strip()
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tag).strip()
-
-
 def _tiktok_runs(keyword: str, request: dict[str, Any]) -> list[tuple[str, list[str]]]:
-    """Các lượt spider của một job TikTok, lượt chính (đúng dạng từ khoá) trước."""
+    """Lượt spider hashtag TikTok cho một từ khoá (bỏ `search/general/full`).
+
+    Args:
+        keyword: Từ khoá cần xử lý.
+        request: Yêu cầu cần xử lý.
+    """
     extra: list[str] = []
     if request.get("keyword_id"):
         extra += ["-a", f"keyword_id={request['keyword_id']}"]
@@ -162,25 +158,8 @@ def _tiktok_runs(keyword: str, request: dict[str, Any]) -> list[tuple[str, list[
     if request.get("movie_context"):
         extra += ["-a", f"movie_context={request['movie_context']}"]
 
-    def hashtag_run(tag: str) -> tuple[str, list[str]]:
-        return f"hashtag=#{tag}", [SCRAPY_BIN, "crawl", TIKTOK_HASHTAG_SPIDER, "-a", f"hashtag={tag}", *extra]
-
-    def keyword_run(text: str) -> tuple[str, list[str]]:
-        return f"keyword={text}", [SCRAPY_BIN, "crawl", TIKTOK_KEYWORD_SPIDER, "-a", f"keyword={text}", *extra]
-
-    combine = _combine_enabled() and not request.get("bfs_depth")
-    if keyword.startswith("#"):
-        tag = keyword.lstrip("#").strip()
-        runs = [hashtag_run(tag)]
-        text = tiktok_search_text_from_hashtag(tag)
-        if combine and len(text) >= 3:
-            runs.append(keyword_run(text))
-        return runs
-    runs = [keyword_run(keyword.strip())]
-    tag = tiktok_hashtag_from_text(keyword)
-    if combine and len(tag) >= 3:
-        runs.append(hashtag_run(tag))
-    return runs
+    tag = keyword.lstrip("#").strip() if keyword.startswith("#") else tiktok_hashtag_from_text(keyword)
+    return [(f"hashtag=#{tag}", [SCRAPY_BIN, "crawl", TIKTOK_HASHTAG_SPIDER, "-a", f"hashtag={tag}", *extra])]
 
 
 async def _run_tiktok_variants(runs: list[tuple[str, list[str]]], *, run_id: str | None, keyword: str) -> None:
@@ -190,11 +169,6 @@ async def _run_tiktok_variants(runs: list[tuple[str, list[str]]], *, run_id: str
     retry: CrawlJobRetryable | None = None
     paused: list[str] = []
     for label, spider_args in runs:
-        # Tìm từ khoá đang nghỉ (IP bị phạt): khỏi mở tiến trình con, chạy tiếp phần hashtag.
-        if spider_args[2] == TIKTOK_KEYWORD_SPIDER and search_pause.is_paused():
-            paused.append(label)
-            logger.info("tiktok_variant_paused", keyword=keyword, variant=label)
-            continue
         returncode = await run_subprocess(spider_args, run_id=run_id, platform="tiktok")
         try:
             raise_for_returncode(returncode, f"tiktok crawl keyword={keyword} {label}")
@@ -221,7 +195,11 @@ async def _run_tiktok_variants(runs: list[tuple[str, list[str]]], *, run_id: str
 
 
 async def run_spider(request: dict[str, Any]) -> None:
-    """Job tìm kiếm từ khoá/hashtag: kiểm tra request rồi chạy spider của nền tảng (Facebook, Threads, TikTok)."""
+    """Job tìm kiếm từ khoá/hashtag: kiểm tra request rồi chạy spider của nền tảng (Facebook, Threads, TikTok).
+
+    Args:
+        request: Yêu cầu cần xử lý.
+    """
     platform = request.get("platform")
 
     # Một lần bấm Dừng bật bfs_drain:<platform> trong Redis (xem crawl_jobs.request_stop của

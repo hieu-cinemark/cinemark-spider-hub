@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 from urllib.parse import unquote
 
-from social_crawler.spiders.youtube._compat import Logger
+from social_crawler.core.logger import get_logger
 from social_crawler.spiders.youtube.client import (
     create_httpx_client,
     get_context,
@@ -13,13 +13,17 @@ from social_crawler.spiders.youtube.config import CLIENT_GL, CLIENT_HL, ENDPOINT
 from social_crawler.spiders.youtube.headers import get_youtube_headers
 from social_crawler.spiders.youtube.utils import parse_view_count
 
-logger = Logger.get(__name__)
+logger = get_logger(__name__)
 
 
 def _extract_player_response(html: str) -> dict | None:
-    """
-    Lấy ytInitialPlayerResponse từ HTML trang xem video của YouTube.
-    Đếm ngoặc nhọn để tách khối JSON cho chắc.
+    """Tách khối JSON `ytInitialPlayerResponse` từ HTML trang xem video YouTube.
+
+    Args:
+        html: Mã nguồn HTML của trang `/watch`.
+
+    Returns:
+        Dict dữ liệu `ytInitialPlayerResponse` đã parse, hoặc `None` nếu không tìm thấy/lỗi JSON.
     """
     idx = html.find("ytInitialPlayerResponse")
     if idx == -1:
@@ -43,6 +47,15 @@ def _extract_player_response(html: str) -> dict | None:
 
 
 async def _get_via_watch_page(video_id: str, proxy: str | None = None) -> dict | None:
+    """Lấy dữ liệu player bằng cách tải trang xem video `/watch`.
+
+    Args:
+        video_id: Mã video YouTube.
+        proxy: URL proxy (tuỳ chọn).
+
+    Returns:
+        Dict `ytInitialPlayerResponse` hoặc `None` nếu HTTP lỗi / không tách được JSON.
+    """
     headers = get_youtube_headers()
     params = {"v": video_id, "hl": CLIENT_HL, "gl": CLIENT_GL}
     async with create_httpx_client(proxy=proxy, headers=headers, timeout=15) as client:
@@ -58,6 +71,15 @@ async def _get_via_watch_page(video_id: str, proxy: str | None = None) -> dict |
 
 
 async def _get_via_api(video_id: str, proxy: str | None = None) -> dict | None:
+    """Lấy dữ liệu player qua YouTube Innertube API (`/youtubei/v1/player`).
+
+    Args:
+        video_id: Mã video YouTube.
+        proxy: URL proxy (tuỳ chọn).
+
+    Returns:
+        Dict JSON phản hồi từ API hoặc `None` nếu lỗi lấy API key / HTTP khác 200.
+    """
     try:
         api_key = await get_youtube_api_key(proxy=proxy)
     except Exception as e:  # noqa: BLE001 - lấy API key lỗi thì trả None để chỗ gọi xử lý
@@ -80,6 +102,15 @@ async def _get_via_api(video_id: str, proxy: str | None = None) -> dict | None:
 
 
 def _parse_player_response(data: dict, video_id: str) -> dict:
+    """Chuẩn hoá thông tin phát và luồng media từ phản hồi player của YouTube.
+
+    Args:
+        data: Dict phản hồi player thô.
+        video_id: Mã video YouTube dự phòng nếu payload thiếu `videoId`.
+
+    Returns:
+        Dict thông tin video kèm danh sách định dạng phát, hoặc dict báo lỗi `error=True`.
+    """
     status = data.get("playabilityStatus", {})
     yt_status = status.get("status")
     if yt_status != "OK":
@@ -117,8 +148,18 @@ def _parse_player_response(data: dict, video_id: str) -> dict:
 
 
 def _parse_meta(data: dict, video_id: str) -> dict | None:
-    """Metadata cho kho bài: ngày đăng chính xác, view, like, mô tả đầy đủ. Khác _parse_player_response, video bị chặn phát
-    (UNPLAYABLE - YouTube chặn luồng phát với client lạ) vẫn đọc được: videoDetails + microformat vẫn có đủ."""
+    """Trích xuất metadata cho kho bài (ngày đăng, view, like, mô tả) từ `videoDetails` và `microformat`.
+
+    Khác `_parse_player_response`, video bị chặn phát (`UNPLAYABLE`) vẫn đọc được vì `videoDetails`
+    và `microformat` vẫn có đủ.
+
+    Args:
+        data: Dict phản hồi player thô.
+        video_id: Mã video YouTube dự phòng.
+
+    Returns:
+        Dict metadata đã chuẩn hoá, hoặc `None` nếu thiếu `videoDetails.videoId`.
+    """
     details = data.get("videoDetails") or {}
     if not details.get("videoId"):
         return None
@@ -150,7 +191,15 @@ def _parse_meta(data: dict, video_id: str) -> dict | None:
 
 
 async def get_video_meta(video_id: str, proxy: str | None = None) -> dict | None:
-    """API player trước (~16 KB), trang xem (~1,3 MB) chỉ khi API không trả videoDetails."""
+    """Lấy metadata video YouTube: ưu tiên gọi API player (~16 KB), fallback sang trang `/watch` (~1,3 MB).
+
+    Args:
+        video_id: Mã video YouTube.
+        proxy: URL proxy (tuỳ chọn).
+
+    Returns:
+        Dict metadata video hoặc `None` nếu cả hai nguồn đều không có `videoDetails`.
+    """
     data = await _get_via_api(video_id, proxy=proxy)
     meta = _parse_meta(data, video_id) if data else None
     if meta is None:

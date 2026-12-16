@@ -31,6 +31,12 @@ def _days_key(platform: str, account_id: str) -> str:
 
 
 def _count_key(platform: str, account_id: str) -> str:
+    """Đếm khoá.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_id: Mã định danh tài khoản.
+    """
     return f"nurture_days_count:{platform}:{account_id.strip().lower()}"
 
 
@@ -53,7 +59,12 @@ def nurture_days(platform: str, account_id: str, cache: RedisCache | None = None
 
 
 def unwarmed_account_ids(platform: str, cache: RedisCache | None = None) -> set[str]:
-    """account_id của các tài khoản thêm từ WARMUP_SINCE mà chưa nuôi đủ WARMUP_DAYS ngày."""
+    """account_id của các tài khoản thêm từ WARMUP_SINCE mà chưa nuôi đủ WARMUP_DAYS ngày.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     # Facebook không có bước nuôi/bàn giao: account bật được nhận việc theo lịch.
     if platform == "facebook":
         return set()
@@ -78,7 +89,16 @@ def unwarmed_account_ids(platform: str, cache: RedisCache | None = None) -> set[
 
 def is_warming_key(platform: str, account_key: str, cache: RedisCache | None = None) -> bool:
     """`account_key` (account_id hoặc email - con trỏ "tài khoản active" trong Redis dùng email cho Facebook) thuộc một
-    tài khoản đang trong giai đoạn nuôi."""
+    tài khoản đang trong giai đoạn nuôi.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     if platform == "facebook" or not account_key:
         return False
     key = account_key.strip().lower()
@@ -99,5 +119,9 @@ def is_warming_key(platform: str, account_key: str, cache: RedisCache | None = N
 
 
 def _required_days(platform: str) -> dict[str, int]:
-    """account_id -> số ngày nuôi cần có, cho mọi tài khoản đang bật thêm từ WARMUP_SINCE."""
+    """account_id -> số ngày nuôi cần có, cho mọi tài khoản đang bật thêm từ WARMUP_SINCE.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return dict.fromkeys(accounts_created_since(platform, WARMUP_SINCE), WARMUP_DAYS)

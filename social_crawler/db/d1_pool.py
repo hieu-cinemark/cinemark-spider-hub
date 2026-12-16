@@ -32,13 +32,19 @@ _COOLDOWN_MAX_EXPONENT = 20
 _IN_POOL = "pool_id IS NOT NULL"
 _KEY_MATCH = "(lower(coalesce(email, '')) = lower(?) OR lower(account_id) = lower(?))"
 
+
 def session_host_available() -> bool:
     """False khi cột platform_accounts.session_host chưa tồn tại trên D1 (chưa áp migration): không có khoá phiên theo máy."""
     return _session_host_available
 
 
 def _query_accounts(sql: str, params: list[Any]) -> list[dict[str, Any]]:
-    """d1.query cho các câu có _ACCOUNT_FIELDS: thiếu cột session_host (chưa migrate) thì bỏ cột đó và chạy lại, log một lần."""
+    """d1.query cho các câu có _ACCOUNT_FIELDS: thiếu cột session_host (chưa migrate) thì bỏ cột đó và chạy lại, log một lần.
+
+    Args:
+        sql: Câu lệnh SQL cần thực thi.
+        params: Các tham số kèm theo.
+    """
     global _session_host_available
     if not _session_host_available:
         return d1.query(sql.replace(", " + _SESSION_HOST_COLUMN, ""), params)
@@ -57,14 +63,22 @@ def _acct(row: dict[str, Any]) -> dict[str, str]:
 
     return account_dict(row)
 
+
 def _proxy(row: dict[str, Any]) -> dict[str, Any]:
     from social_crawler.db.proxies import proxy_row
 
     return proxy_row({**row, "login_use_proxy": bool(row.get("login_use_proxy"))})
 
+
 # tài khoản: đọc
 
+
 def nurture_only_accounts(platform: str) -> dict[str, str | None]:
+    """Lấy tài khoản được bật riêng cho lượt chăm sóc.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = d1.query(
             "SELECT account_id, email FROM platform_accounts WHERE platform = ? AND enabled = 1 AND nurture_only = 1",
@@ -75,7 +89,13 @@ def nurture_only_accounts(platform: str) -> dict[str, str | None]:
         return {}
     return {row["account_id"]: row["email"] for row in rows}
 
+
 def get_accounts(platform: str) -> list[dict[str, str]]:
+    """Lấy các tài khoản.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
@@ -88,9 +108,14 @@ def get_accounts(platform: str) -> list[dict[str, str]]:
         return []
     return [_acct(row) for row in rows]
 
+
 def is_account_usable(platform: str, key: str, *, allow_default: bool = False) -> bool:
     """allow_default=True chỉ dành cho luồng đăng nhập tay (slot "default" không có dòng tài khoản); mặc định "default" KHÔNG dùng được.
-    Lỗi D1 (kể cả thiếu cột pool_id trước khi migrate) thì đóng cửa: trả False và log, không chạy tiếp mù."""
+    Lỗi D1 (kể cả thiếu cột pool_id trước khi migrate) thì đóng cửa: trả False và log, không chạy tiếp mù.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     try:
         rows = d1.query(
             "SELECT enabled, status, nurture_only, pool_id FROM platform_accounts WHERE platform = ? "
@@ -110,7 +135,9 @@ def is_account_usable(platform: str, key: str, *, allow_default: bool = False) -
         bool(row["enabled"]) and row["status"] != "checkpoint" and (platform == "facebook" or not row["nurture_only"])
     )
 
+
 def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict[str, str]]:
+    """Liệt kê `enabled_accounts`."""
     try:
         rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
@@ -123,7 +150,14 @@ def list_enabled_accounts(platform: str, *, include_cooldown: bool) -> list[dict
         return []
     return [_acct(row) for row in rows]
 
+
 def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, str]]:
+    """Lấy `accounts_by_check_status`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        status: Trạng thái cần xử lý.
+    """
     guard = (
         " AND (updated_at IS NULL OR last_checked_at IS NULL OR last_checked_at >= updated_at)"
         if status == "dead"
@@ -141,7 +175,9 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[dict[str, s
         return []
     return [_acct(row) for row in rows]
 
+
 def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
+    """Lấy các tài khoản được tạo từ mốc thời gian chỉ định."""
     try:
         rows = d1.query(
             "SELECT account_id, email FROM platform_accounts WHERE platform = ? AND enabled = 1 AND created_at >= ?",
@@ -151,6 +187,7 @@ def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
         logger.error("db_accounts_created_since_failed", platform=platform, error=exc)
         return {}
     return {row["account_id"]: row["email"] for row in rows}
+
 
 def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str, str] | None:
     """LRU + giữ chỗ trong MỘT câu UPDATE (xem docstring module)."""
@@ -170,7 +207,17 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str]) -> dict[str
         return None
     return _acct(rows[0]) if rows else None
 
+
 def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
+    """Lấy mã định danh `account_by_row`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        row_id: Mã định danh của bản ghi.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     try:
         rows = _query_accounts(
             f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND id = ?", [platform, row_id]
@@ -180,7 +227,13 @@ def get_account_by_row_id(platform: str, row_id: int) -> dict[str, str] | None:
         return None
     return _acct(rows[0]) if rows else None
 
+
 def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
+    """Lấy khoá `account_by`.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     try:
         rows = _query_accounts(
             # updated_at chỉ lấy ở đây (không đưa vào _ACCOUNT_FIELDS): chỉ so sánh phiên Redis với cookie DB mới cần nó.
@@ -192,7 +245,13 @@ def get_account_by_key(platform: str, needle: str) -> dict[str, str] | None:
         return None
     return _acct(rows[0]) if rows else None
 
+
 def get_account_pk(platform: str, needle: str) -> int | None:
+    """Lấy `account_pk`.
+
+    Returns:
+        Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
+    """
     try:
         rows = d1.query(
             f"SELECT id FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
@@ -202,6 +261,7 @@ def get_account_pk(platform: str, needle: str) -> int | None:
         logger.error("db_get_account_pk_failed", platform=platform, error=exc)
         return None
     return int(rows[0]["id"]) if rows else None
+
 
 def get_session_host(platform: str, needle: str) -> str | None:
     """Máy đang sở hữu phiên của tài khoản (cột session_host); None khi chưa ai nhận, không có dòng, hoặc cột chưa migrate.
@@ -260,6 +320,7 @@ def set_session_host(platform: str, needle: str, host: str | None) -> bool:
 
 
 def session_setup_blocked(platform: str, needle: str) -> bool:
+    """Kiểm tra tài khoản có đang bị tạm chặn thiết lập phiên hay không."""
     try:
         rows = d1.query(
             f"SELECT 1 AS blocked FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} "
@@ -272,7 +333,16 @@ def session_setup_blocked(platform: str, needle: str) -> bool:
         return True
     return bool(rows)
 
+
 def has_enabled_accounts(platform: str) -> bool:
+    """Kiểm tra nền tảng có ít nhất một tài khoản đang bật hay không.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     try:
         rows = d1.query(
             f"SELECT 1 AS found FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} LIMIT 1",
@@ -283,8 +353,13 @@ def has_enabled_accounts(platform: str) -> bool:
         return False
     return bool(rows)
 
+
 def count_enabled_accounts_without_pool(platform: str) -> int:
-    """Số tài khoản đang bật nhưng chưa thuộc pool nào (các tài khoản này không bao giờ được chọn để chạy)."""
+    """Số tài khoản đang bật nhưng chưa thuộc pool nào (các tài khoản này không bao giờ được chọn để chạy).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = d1.query(
             "SELECT count(*) AS n FROM platform_accounts WHERE platform = ? AND enabled = 1 AND pool_id IS NULL",
@@ -308,7 +383,9 @@ def get_account_pool_id(platform: str, needle: str) -> str | None:
 
 # tài khoản: ghi
 
+
 def rest_account_until(platform: str, needle: str, until: Any) -> bool:
+    """Đặt mốc kết thúc thời gian nghỉ của tài khoản."""
     try:
         rows = d1.query(
             f"UPDATE platform_accounts SET cooldown_until = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
@@ -319,7 +396,9 @@ def rest_account_until(platform: str, needle: str, until: Any) -> bool:
         return False
     return bool(rows)
 
+
 def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
+    """Cập nhật `account_cookie`."""
     try:
         rows = d1.query(
             "UPDATE platform_accounts SET cookie = ? WHERE platform = ? AND id = ? RETURNING id",
@@ -330,8 +409,14 @@ def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
         return False
     return bool(rows)
 
+
 def reactivate_account(platform: str, account_id: str) -> bool | None:
-    """True/False = có/không có dòng khớp; None = lỗi D1 (đã log)."""
+    """True/False = có/không có dòng khớp; None = lỗi D1 (đã log).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_id: Mã định danh tài khoản.
+    """
     try:
         rows = d1.query(
             "UPDATE platform_accounts SET enabled = 1, status = 'active', consecutive_failures = 0, cooldown_until = NULL, "
@@ -343,7 +428,9 @@ def reactivate_account(platform: str, account_id: str) -> bool | None:
         return None
     return bool(rows)
 
+
 def update_tiktok_identity(row_id: int, *, device_id: str, odin_id: str, cookie: str, lookup_key: str | None) -> bool:
+    """Cập nhật `tiktok_identity`."""
     try:
         if lookup_key:
             d1.query(
@@ -360,6 +447,7 @@ def update_tiktok_identity(row_id: int, *, device_id: str, odin_id: str, cookie:
         logger.error("db_update_tiktok_identity_failed", row_id=row_id, error=exc)
         return False
     return True
+
 
 def record_account_outcome(
     platform: str, account_id: str, *, success: bool, hard_failure: bool, note: str | None
@@ -399,7 +487,9 @@ def record_account_outcome(
         )
     return None
 
+
 def record_cookie_check(platform: str, account_id: str, *, status: str, note: str | None) -> bool:
+    """Ghi nhận `cookie_check`."""
     try:
         d1.query(
             "UPDATE platform_accounts SET last_checked_at = ?, last_check_status = ?, last_check_note = ? "
@@ -413,7 +503,9 @@ def record_cookie_check(platform: str, account_id: str, *, status: str, note: st
         return False
     return True
 
+
 def disable_account(platform: str, account_id: str, reason: str, note: str | None) -> bool:
+    """Vô hiệu hoá tài khoản trong cơ sở dữ liệu cấu hình."""
     try:
         rows = d1.query(
             "UPDATE platform_accounts SET enabled = 0, last_check_note = ?, last_checked_at = ? "
@@ -429,9 +521,16 @@ def disable_account(platform: str, account_id: str, reason: str, note: str | Non
         return False
     return True
 
+
 # proxy
 
+
 def list_proxies(platform: str) -> list[dict[str, Any]]:
+    """Liệt kê `proxies`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = d1.query(
             "SELECT id, platform, proxy_url, username, password, login_use_proxy, provider_key, provider_ref "
@@ -443,7 +542,13 @@ def list_proxies(platform: str) -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
+
 def claim_proxy(platform: str) -> dict[str, Any] | None:
+    """Nhận quyền xử lý proxy.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = d1.query(
             "UPDATE platform_proxies SET last_used_at = ? WHERE id = ("
@@ -457,7 +562,9 @@ def claim_proxy(platform: str) -> dict[str, Any] | None:
         return None
     return _proxy(rows[0]) if rows else None
 
+
 def list_proxies_without_meta_accounts() -> list[dict[str, Any]]:
+    """Liệt kê `proxies_without_meta_accounts`."""
     try:
         rows = d1.query(
             "SELECT pp.id, pp.platform, pp.proxy_url, pp.username, pp.password, pp.login_use_proxy, pp.provider_key "
@@ -472,7 +579,9 @@ def list_proxies_without_meta_accounts() -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
+
 def list_public_page_proxies() -> list[dict[str, Any]]:
+    """Liệt kê `public_page_proxies`."""
     try:
         rows = d1.query(
             "SELECT id, platform, proxy_url, username, password, login_use_proxy, provider_key, ip_type "
@@ -485,7 +594,13 @@ def list_public_page_proxies() -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
+
 def provider_key_for_proxy_url(proxy_url: str) -> str | None:
+    """Tra khoá của nhà cung cấp thông qua địa chỉ proxy.
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     try:
         rows = d1.query(
             "SELECT provider_key FROM platform_proxies WHERE proxy_url = ? AND provider_key IS NOT NULL ORDER BY id LIMIT 1",
@@ -496,7 +611,13 @@ def provider_key_for_proxy_url(proxy_url: str) -> str | None:
         return None
     return rows[0]["provider_key"] if rows else None
 
+
 def proxy_row_for_url(proxy_url: str) -> dict[str, Any] | None:
+    """Tìm bản ghi proxy tương ứng với URL.
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     try:
         rows = d1.query(
             f"SELECT {_PROXY_FIELDS} FROM platform_proxies WHERE proxy_url = ? ORDER BY id LIMIT 1", [proxy_url]
@@ -506,7 +627,13 @@ def proxy_row_for_url(proxy_url: str) -> dict[str, Any] | None:
         return None
     return _proxy(rows[0]) if rows else None
 
+
 def list_proxies_by_provider(provider_key: str) -> list[dict[str, Any]]:
+    """Liệt kê `proxies_by_provider`.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     try:
         rows = d1.query(
             f"SELECT {_PROXY_FIELDS} FROM platform_proxies WHERE provider_key = ? ORDER BY id", [provider_key]
@@ -516,7 +643,13 @@ def list_proxies_by_provider(provider_key: str) -> list[dict[str, Any]]:
         return []
     return [_proxy(row) for row in rows]
 
+
 def platform_has_any_proxy(platform: str) -> bool:
+    """Kiểm tra có bản ghi proxy nào thuộc nền tảng được chọn hay không.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     try:
         rows = d1.query("SELECT 1 AS found FROM platform_proxies WHERE platform = ? LIMIT 1", [platform])
     except D1Error as exc:
@@ -524,23 +657,38 @@ def platform_has_any_proxy(platform: str) -> bool:
         return False
     return bool(rows)
 
+
 def proxy_failures(platform: str, proxy_url: str) -> int | None:
-    """consecutive_failures hiện tại của một proxy (None = không có dòng) - để log "proxy_recovered"."""
+    """consecutive_failures hiện tại của một proxy (None = không có dòng) - để log "proxy_recovered".
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     rows = d1.query(
         "SELECT consecutive_failures FROM platform_proxies WHERE platform = ? AND proxy_url = ?", [platform, proxy_url]
     )
     return int(rows[0]["consecutive_failures"]) if rows else None
 
+
 def record_proxy_success(platform: str, proxy_url: str) -> None:
+    """Ghi nhận `proxy_success`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     d1.query(
         "UPDATE platform_proxies SET status = 'active', consecutive_failures = 0, cooldown_until = NULL "
         "WHERE platform = ? AND proxy_url = ?",
         [platform, proxy_url],
     )
 
+
 def record_proxy_failure(
     platform: str, proxy_url: str, base_minutes: float, max_minutes: float
 ) -> dict[str, Any] | None:
+    """Ghi nhận `proxy_failure`."""
     minutes = f"MIN((1 << MIN(consecutive_failures + 1, {_COOLDOWN_MAX_EXPONENT})) * ?, ?)"
     rows = d1.query(
         "UPDATE platform_proxies SET status = 'degraded', consecutive_failures = consecutive_failures + 1, "
@@ -550,11 +698,23 @@ def record_proxy_failure(
     )
     return rows[0] if rows else None
 
+
 def mark_proxy_used(proxy_id: int) -> None:
+    """Đánh dấu `proxy_used`.
+
+    Args:
+        proxy_id: Mã định danh proxy.
+    """
     d1.query("UPDATE platform_proxies SET last_used_at = ? WHERE id = ?", [d1.iso(), proxy_id])
 
+
 def lease_candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
-    """Proxy dùng được của đúng pool này (cùng nền tảng); proxy ngoài pool không bao giờ được đưa ra, kể cả khi nền tảng khác rảnh."""
+    """Proxy dùng được của đúng pool này (cùng nền tảng); proxy ngoài pool không bao giờ được đưa ra, kể cả khi nền tảng khác rảnh.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        pool_id: Mã định danh của `pool`.
+    """
     rows = d1.query(
         f"SELECT {_PROXY_FIELDS} FROM platform_proxies WHERE enabled = 1 AND platform = ? AND pool_id = ? "
         "AND (cooldown_until IS NULL OR cooldown_until <= ?) ORDER BY last_used_at ASC",
@@ -562,8 +722,13 @@ def lease_candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
     )
     return [{**row, "login_use_proxy": bool(row["login_use_proxy"])} for row in rows]
 
+
 def public_proxy_row(proxy_id: int) -> tuple[dict[str, Any] | None, bool]:
-    """(dòng proxy đang bật hoặc None, có phải đường ra của tài khoản Meta không)."""
+    """(dòng proxy đang bật hoặc None, có phải đường ra của tài khoản Meta không).
+
+    Args:
+        proxy_id: Mã định danh proxy.
+    """
     rows = d1.query("SELECT * FROM platform_proxies WHERE id = ? AND enabled = 1", [proxy_id])
     if not rows:
         return None, False
@@ -573,26 +738,40 @@ def public_proxy_row(proxy_id: int) -> tuple[dict[str, Any] | None, bool]:
     )
     return rows[0], bool(meta)
 
+
 # nguồn proxy
 
+
 def get_provider_row(key: str) -> dict[str, Any] | None:
+    """Lấy `provider_row`.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     rows = d1.query("SELECT key, api_url, token FROM proxy_providers WHERE key = ?", [key])
     return rows[0] if rows else None
 
+
 def record_provider_use(key: str, status: str) -> None:
+    """Ghi nhận `provider_use`."""
     d1.query(
         "UPDATE proxy_providers SET last_used_at = ?, last_status = ? WHERE key = ?", [d1.iso(), status[:300], key]
     )
 
+
 # sự kiện tài khoản
 
+
 def record_event(platform: str, key: str, event: str, details: dict[str, Any]) -> None:
+    """Ghi nhận sự kiện."""
     d1.query(
         "INSERT INTO account_events (at, platform, account_key, event, details) VALUES (?, ?, ?, ?, ?)",
         [d1.iso(), platform, key, event, json.dumps(details, default=str, ensure_ascii=False)],
     )
 
+
 def timeline(platform: str, keys: list[str], limit: int) -> list[dict[str, Any]]:
+    """Đọc các sự kiện sử dụng tài khoản và proxy theo trình tự thời gian."""
     rows = d1.query(
         "SELECT at, account_key, event, details FROM account_events "
         "WHERE platform = ? AND account_key IN (SELECT value FROM json_each(?)) ORDER BY at DESC, id DESC LIMIT ?",

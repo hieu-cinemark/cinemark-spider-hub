@@ -64,7 +64,11 @@ LANE_POINTER_PATTERN = "facebook:lane:*:*:account"
 
 
 def resolve_account(raw: str) -> str:
-    """Email (đã chuẩn hoá) của tài khoản Facebook từ id dòng platform_accounts hoặc email. Không thấy dòng thì raise."""
+    """Email (đã chuẩn hoá) của tài khoản Facebook từ id dòng platform_accounts hoặc email. Không thấy dòng thì raise.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     text = raw.strip()
     if not text.isdigit():
         return text.lower()
@@ -77,7 +81,12 @@ def resolve_account(raw: str) -> str:
 
 
 def busy_reasons(cache: Any, account: str) -> list[str]:
-    """Các lý do tài khoản đang bận trên Redis `cache` (rỗng = rảnh): khoá làn, lease, con trỏ active, con trỏ làn."""
+    """Các lý do tài khoản đang bận trên Redis `cache` (rỗng = rảnh): khoá làn, lease, con trỏ active, con trỏ làn.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        account: Tài khoản dùng cho thao tác.
+    """
     reasons: list[str] = []
     if cache.get(LANE_LOCK_KEY_TMPL.format(account=account)) is not None:
         reasons.append("lane lock present")
@@ -120,7 +129,11 @@ def make_cache(host: str, port: int, password: str | None, db: int) -> RedisCach
 
 
 def show_owner(account: str) -> int:
-    """In chủ sở hữu (session_host) của tài khoản trên D1 và tên máy này."""
+    """In chủ sở hữu (session_host) của tài khoản trên D1 và tên máy này.
+
+    Args:
+        account: Tài khoản dùng cho thao tác.
+    """
     print(f"account {account}")
     print(f"  this machine: {session_owner.current_host()}")
     if not db_accounts.session_host_available():
@@ -268,7 +281,11 @@ def run_handoff(account: str, to_host: str, source: Any, target: Any, *, dry_run
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Điểm vào dòng lệnh."""
+    """Điểm vào dòng lệnh.
+
+    Args:
+        argv: Danh sách đối số dòng lệnh (mặc định `None`).
+    """
     parser = argparse.ArgumentParser(description="Hand off a Facebook session between machines (Mac <-> VPS).")
     parser.add_argument("account", help="platform_accounts row id or account email")
     parser.add_argument("--to-host", help="owner name of the target machine (its hostname or FACEBOOK_SESSION_HOST)")

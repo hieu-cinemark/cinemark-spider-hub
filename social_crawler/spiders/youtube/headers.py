@@ -7,6 +7,7 @@ _DEFAULT_ACCEPT_LANGUAGE = "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7"
 
 
 def get_youtube_headers(visitor_data: str | None = None, client_version: str | None = None) -> dict:
+    """Lấy `youtube_headers`."""
     headers = {
         "Content-Type": "application/json",
         "Accept": "*/*",

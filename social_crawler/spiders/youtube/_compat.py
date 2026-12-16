@@ -24,6 +24,7 @@ class YouTubeStructureChangedError(CrawlerBaseError):
     """YouTube đổi cấu trúc phản hồi - kèm đường dẫn khoá để sửa parser."""
 
     def __init__(self, message: str, context: dict | None = None):
+        """Khởi tạo `YouTubeStructureChangedError`."""
         super().__init__(message)
         self.context = context or {}
 
@@ -33,5 +34,9 @@ class YouTubeStructureChangedError(CrawlerBaseError):
 
 
 async def get_proxy() -> str | None:
-    """Proxy mặc định (YOUTUBE_PROXY_URL) cho code gọi không truyền proxy; để trống = IP máy."""
+    """Proxy mặc định (YOUTUBE_PROXY_URL) cho code gọi không truyền proxy; để trống = IP máy.
+
+    Returns:
+        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
+    """
     return os.getenv("YOUTUBE_PROXY_URL") or None

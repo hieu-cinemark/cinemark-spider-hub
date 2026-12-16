@@ -43,6 +43,7 @@ BLOCKED_STATUSES = {"login_redirect", "no_metrics", "timeout", "http_error"}
 
 @dataclass
 class FetchResult:
+    """Kết quả lấy chỉ số cùng trạng thái để consumer xử lý."""
     status: str  # ok | unavailable | login_redirect | no_metrics | timeout | http_error
     http_status: int
     final_url: str
@@ -57,7 +58,12 @@ def video_id(url: str) -> str | None:
 
 def parse_metrics(html: str, url: str) -> dict[str, int | None]:
     """{"like", "comment", "share"} của ĐÚNG bài, {} khi trang không có khối số liệu. share = None khi trang không có
-    (reel). Bài page/group: khối feedback đầu tiên là của bài (khớp 4/4 lúc test tay)."""
+    (reel). Bài page/group: khối feedback đầu tiên là của bài (khớp 4/4 lúc test tay).
+
+    Args:
+        html: Mã nguồn HTML của trang.
+        url: Địa chỉ URL cần xử lý.
+    """
     vid = video_id(url)
     if vid:
         for match in re.finditer(vid, html):
@@ -83,6 +89,7 @@ def parse_metrics(html: str, url: str) -> dict[str, int | None]:
 
 
 def classify(http_status: int, final_url: str, html: str, metrics: dict) -> str:
+    """Phân loại kết quả của yêu cầu lấy chỉ số bài viết."""
     if "/login" in final_url or "/checkpoint" in final_url:
         return "login_redirect"
     if http_status == 404:
@@ -98,7 +105,12 @@ def classify(http_status: int, final_url: str, html: str, metrics: dict) -> str:
 
 
 def fetch_post_metrics(url: str, proxy: str | None) -> FetchResult:
-    """Một request GET (đồng bộ - chỗ gọi async bọc bằng asyncio.to_thread). Không giữ cookie giữa các lần gọi."""
+    """Một request GET (đồng bộ - chỗ gọi async bọc bằng asyncio.to_thread). Không giữ cookie giữa các lần gọi.
+
+    Args:
+        url: Địa chỉ URL cần xử lý.
+        proxy: Địa chỉ proxy dùng cho kết nối.
+    """
     proxies = {"http": proxy, "https": proxy} if proxy else None
     try:
         response = cffi_requests.get(

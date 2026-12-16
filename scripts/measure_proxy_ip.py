@@ -35,6 +35,11 @@ def sample(proxy_url: str) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Chạy điểm vào của công cụ dòng lệnh.
+
+    Args:
+        argv: Danh sách đối số dòng lệnh (mặc định `None`).
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("proxy_id", type=int)
     parser.add_argument("--samples", type=int, default=7)

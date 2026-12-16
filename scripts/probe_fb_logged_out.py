@@ -56,6 +56,7 @@ def _proxy(proxy_id: int, allow_meta_proxy: bool) -> str | None:
 
 
 def _load_urls(path: Path) -> list[dict]:
+    """Nạp `urls`."""
     text = path.read_text()
     if path.suffix == ".json":
         return json.loads(text)
@@ -137,6 +138,7 @@ def probe(rows: list[dict], proxy: str | None, delay: float, jitter: float, stop
 
 
 def main() -> None:
+    """Chạy điểm vào của công cụ dòng lệnh."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--proxy-id", type=int, default=10, help="id trong platform_proxies; 0 = không proxy")
     parser.add_argument("--urls", type=Path, default=DEFAULT_URLS)

@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 
 
 class ProxyRow(TypedDict):
+    """Bản ghi cấu hình và trạng thái của một proxy."""
     id: int
     url: str
     username: str
@@ -35,14 +36,22 @@ def list_proxies(platform: str) -> list[ProxyRow]:
     vì chúng đang chọn một proxy để dùng ngay. Dành cho lượt ping sức khoẻ định kỳ (xem
     proxy_health_check.py) muốn thử mọi proxy đã cấu hình, kể cả proxy đang cooldown, để
     một lần hồi phục thật xoá cooldown ngay qua record_proxy_outcome(success=True) thay vì
-    chờ hết hẹn giờ mà không có bằng chứng nó đã sống lại."""
+    chờ hết hẹn giờ mà không có bằng chứng nó đã sống lại.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.list_proxies(platform)
 
 
 def claim_proxy(platform: str) -> ProxyRow | None:
     """Chọn nguyên tử proxy dùng được LRU của nền tảng và ghi last_used_at trong cùng một transaction. Cùng lý do SKIP LOCKED
     như claim_account - phương án dự phòng acquire_proxy() không ghim trước đây SELECT rồi
-    UPDATE trên hai connection, nên hai chỗ gọi có thể cùng lấy một proxy."""
+    UPDATE trên hai connection, nên hai chỗ gọi có thể cùng lấy một proxy.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.claim_proxy(platform)
 
 
@@ -61,22 +70,39 @@ def list_public_page_proxies() -> list[ProxyRow]:
 
 def provider_key_for_proxy_url(proxy_url: str) -> str | None:
     """Nguồn nào sở hữu cổng này (proxy_providers.key qua cột platform_proxies.provider_key),
-    None nếu không có (proxy nhập tay) hoặc DB lỗi."""
+    None nếu không có (proxy nhập tay) hoặc DB lỗi.
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     return d1_pool.provider_key_for_proxy_url(proxy_url)
 
 
 def proxy_row_for_url(proxy_url: str) -> ProxyRow | None:
-    """Dòng proxy có địa chỉ này (dùng để đo IP đầu ra qua chính cổng khi đổi IP)."""
+    """Dòng proxy có địa chỉ này (dùng để đo IP đầu ra qua chính cổng khi đổi IP).
+
+    Args:
+        proxy_url: URL của proxy dùng cho kết nối.
+    """
     return d1_pool.proxy_row_for_url(proxy_url)
 
 
 def list_proxies_by_provider(provider_key: str) -> list[ProxyRow]:
     """Mọi dòng proxy thuộc nguồn này - cho clients/proxy_provider.py (cấp cổng kèm IP mới,
-    lấy cổng cố định). Không lọc trạng thái: nguồn có cổng thì dùng được cổng đó."""
+    lấy cổng cố định). Không lọc trạng thái: nguồn có cổng thì dùng được cổng đó.
+
+    Args:
+        provider_key: Khoá của `provider`.
+    """
     return d1_pool.list_proxies_by_provider(provider_key)
 
 
 def proxy_row(row: dict[str, Any]) -> ProxyRow:
+    """Đọc bản ghi proxy theo định danh.
+
+    Args:
+        row: Một bản ghi nguồn.
+    """
     return {
         "id": row["id"],
         "url": row["proxy_url"],
@@ -95,7 +121,11 @@ def platform_has_any_proxy(platform: str) -> bool:
     required=True) phân biệt "nền tảng này đã cấu hình proxy nhưng hiện không cái nào dùng
     được" (phải lỗi rõ ràng thay vì âm thầm chạy không proxy - xem hàm đó) với "nền tảng này
     chưa bao giờ dùng proxy" (chạy không proxy là ổn, không đổi so với trước khi có ghim cố
-    định)."""
+    định).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     return d1_pool.platform_has_any_proxy(platform)
 
 

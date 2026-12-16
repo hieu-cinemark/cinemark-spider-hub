@@ -120,7 +120,11 @@ def _extract_media(story: dict[str, Any]) -> tuple[str | None, str | None, float
 
 def _extract_quoted_post(story: dict[str, Any]) -> dict[str, Any] | None:
     """Một lần chia sẻ kèm bình luận (hoặc trích dẫn) lưu bài gốc ở `attached_story`. Chỉ sâu 1
-    tầng - ta không làm phẳng chia sẻ lồng của chia sẻ."""
+    tầng - ta không làm phẳng chia sẻ lồng của chia sẻ.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     attached = story.get("attached_story") or get_path(
         story, "comet_sections", "content", "story", "comet_sections", "attached_story"
     )
@@ -149,7 +153,11 @@ def _extract_quoted_post(story: dict[str, Any]) -> dict[str, Any] | None:
 def _find_nested_count(node: Any, key: str) -> int | None:
     """Tìm mẫu `{key: {"count": N}}` đầu tiên. Facebook lồng share_count (và tương tự
     reaction_count) bên trong một danh sách renderer hành động UFI ở một chỉ số không chắc ổn
-    định giữa các loại bài, nên hàm này tìm thay vì gán cứng đường dẫn."""
+    định giữa các loại bài, nên hàm này tìm thay vì gán cứng đường dẫn.
+
+    Returns:
+        Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
+    """
     match = find_first(node, lambda n: isinstance(n.get(key), dict) and isinstance(n[key].get("count"), int))
     return match[key]["count"] if match else None
 
@@ -198,7 +206,11 @@ def extract_entity_summary(entity: dict[str, Any]) -> dict[str, Any]:
 def extract_response(response: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Trích xuất (posts, other_entities) từ một response tìm kiếm thô, khử trùng theo id. Thực
     thể khác không có cả tên lẫn url bị bỏ - chúng là tham chiếu trơn (ví dụ
-    {__typename, id}) không mang thông tin riêng nào và chỉ là nhiễu trong output."""
+    {__typename, id}) không mang thông tin riêng nào và chỉ là nhiễu trong output.
+
+    Args:
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     entities = list(iter_entities(response))
 
     # Cùng một id có thể xuất hiện nhiều lần ở các độ sâu mở rộng khác nhau (ví dụ một stub

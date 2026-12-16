@@ -236,3 +236,14 @@ ANDROID_STATIC_PARAMS = {
     "version_code": "290000",
     "webcast_language": "vi",
 }
+
+# Hằng số của bộ ký webmssdk (spiders/tiktok/signature/): trước 16/12/2026 chúng bị viết cứng rải rác trong
+# cả gnarly.py lẫn dynosaur.py (mỗi file hai bản: default arg và kwargs.get) - lệch một chỗ là hai chữ ký của
+# cùng một request khai hai phiên bản SDK khác nhau. Gom về đây để chỉ còn một nguồn.
+# Đổi giá trị ở đây là ĐỔI CHỮ KÝ GỬI LÊN TIKTOK: sửa xong phải chạy tests/test_tiktok_signature_golden.py
+# (token vàng sẽ đỏ - cập nhật fixture cùng lúc, sau khi đã thử một job thật).
+SIGNER_VERSION = "5.3.2"
+SIGNER_SCM_VERSION = "1.0.0.417"
+SIGNER_SCM_SUB_VERSION = "1.0.0.2858"
+SIGNER_CANVAS = 2316120563
+SIGNER_ENVCODE = 65

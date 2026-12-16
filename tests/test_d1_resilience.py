@@ -94,7 +94,7 @@ def test_breaker_opens_after_repeated_failures_and_fails_fast(monkeypatch, env):
     with pytest.raises(d1.D1Error):
         d1.query("SELECT 1")  # lần thứ 5 mở mạch giữa chừng
     sent = len(seen)
-    with pytest.raises(d1.D1Error, match="circuit open"):
+    with pytest.raises(d1.D1Error, match="Tạm ngừng gọi D1"):
         d1.query("SELECT 1")
     assert len(seen) == sent  # không gọi mạng khi mạch mở
 

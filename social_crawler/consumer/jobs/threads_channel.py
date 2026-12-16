@@ -47,22 +47,27 @@ def active_workers() -> int:
 
 
 def cfg_since_days() -> int:
+    """Đọc giá trị cấu hình `since_days`."""
     return int(get_setting("threads_channel_since_days"))
 
 
 def cfg_max_pages() -> int:
+    """Đọc giá trị cấu hình `max_pages`."""
     return int(get_setting("threads_channel_max_pages"))
 
 
 def cfg_request_interval() -> float:
+    """Đọc giá trị cấu hình `request_interval`."""
     return float(get_setting("threads_channel_request_interval"))
 
 
 def cfg_cooldown_minutes() -> int:
+    """Đọc giá trị cấu hình `cooldown_minutes`."""
     return int(get_setting("threads_channel_cooldown_minutes"))
 
 
 def cfg_rotating_retries() -> int:
+    """Đọc giá trị cấu hình `rotating_retries`."""
     return int(get_setting("threads_channel_rotating_retries"))
 
 
@@ -94,6 +99,14 @@ def _exits() -> list[tuple[str, str | None, bool]]:
 
 
 def pick_exit(cache: RedisCache) -> tuple[str, str | None, bool] | None:
+    """Chọn `exit`.
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+
+    Returns:
+        Bộ giá trị kết quả hoặc `None` khi không tạo được kết quả.
+    """
     exits = _exits()
     if not exits:
         return None
@@ -143,7 +156,12 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
     hoặc đủ `max_pages`; mỗi lô bài mới gửi qua `_publish`. Lối ra bị chặn ngay trang đầu thì thử lại với IP mới
     (proxy xoay) rồi mới cho lối ra đó nghỉ; không còn lối ra nào thì để job nằm lại hàng đợi
     (`ThreadsChannelExitUnavailable`). Kết quả lượt này ghi vào Redis (`LAST_KEY_TMPL`) để cinemark-api giãn lịch
-    những kênh không có bài mới."""
+    những kênh không có bài mới.
+
+    Args:
+        request: Yêu cầu cần xử lý.
+        slot: Vị trí của tác vụ trong nhóm worker (mặc định `0`).
+    """
     url = request.get("page_url") or ""
     handle = handle_from_url(url)
     if not handle:

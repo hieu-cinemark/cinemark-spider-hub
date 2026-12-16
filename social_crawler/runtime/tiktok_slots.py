@@ -71,6 +71,7 @@ class TikTokSlotLimiter:
         read_settings: Callable[[], tuple[int, int, int | None]] = read_lane_settings,
         refresh_seconds: float = REFRESH_SECONDS,
     ) -> None:
+        """Khởi tạo `TikTokSlotLimiter`."""
         self.max_lanes = max(1, int(max_lanes))
         self.running = 0
         self._read_settings = read_settings

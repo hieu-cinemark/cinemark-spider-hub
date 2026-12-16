@@ -95,11 +95,13 @@ def _preview(text: str, limit: int) -> str:
 
 @dataclass
 class AiUsage:
+    """Số liệu token do nhà cung cấp AI trả cho lượt gọi."""
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
 
     def as_log_fields(self) -> dict[str, int | None]:
+        """Chuyển số liệu token sang các trường của bản ghi log."""
         return {
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
@@ -123,6 +125,7 @@ class AiResponse:
     extra: dict[str, Any] = field(default_factory=dict)
 
     def as_log_fields(self) -> dict[str, Any]:
+        """Gom thông tin mô hình và mức sử dụng để ghi log."""
         fields: dict[str, Any] = {
             "ok": self.ok,
             "task": self.task,
@@ -142,6 +145,7 @@ class AiResponse:
 
 
 def _load_ai_runtime() -> dict[str, Any]:
+    """Nạp `ai_runtime`."""
     global _ai_cfg_cache
     now = time.monotonic()
     if _ai_cfg_cache is not None and now - _ai_cfg_cache[0] < _AI_CFG_TTL_SECONDS:
@@ -177,6 +181,7 @@ def ai_is_enabled() -> bool:
 
 
 def _resolve_prompt(task: str) -> str:
+    """Xác định `prompt`."""
     stored = _load_ai_runtime().get("prompts") or {}
     custom = (stored.get(task) or "").strip()
     if custom:
@@ -185,6 +190,11 @@ def _resolve_prompt(task: str) -> str:
 
 
 def _get_client() -> OpenAI | None:
+    """Lấy client.
+
+    Returns:
+        Kết quả xử lý hoặc `None` khi không tạo được kết quả.
+    """
     global _client, _client_identity
     cfg = _load_ai_runtime()
     base_url, api_key = cfg.get("base_url") or "", cfg.get("api_key") or ""
@@ -319,7 +329,11 @@ async def _with_retry(task: str, fn) -> Any:
 
 
 def _fold(text: str) -> str:
-    """Bỏ dấu, chữ thường, chỉ giữ a-z0-9 - "Steven Nguyễn" -> "stevennguyen", khớp được hashtag viết liền không dấu."""
+    """Bỏ dấu, chữ thường, chỉ giữ a-z0-9 - "Steven Nguyễn" -> "stevennguyen", khớp được hashtag viết liền không dấu.
+
+    Args:
+        text: Văn bản đầu vào.
+    """
     text = unicodedata.normalize("NFD", (text or "").lower().replace("đ", "d"))
     return re.sub(r"[^a-z0-9]", "", text.encode("ascii", "ignore").decode())
 
@@ -407,6 +421,7 @@ def suggest_element_index(goal: str, candidates: list[str]) -> int | None:
 
 
 def diagnose_account_failure(reason: str) -> str | None:
+    """Phân loại lỗi tài khoản dựa trên dữ liệu chẩn đoán có sẵn."""
     if not ai_is_enabled():
         return None
     try:

@@ -48,6 +48,9 @@ def transport_profile(headers: dict) -> dict:
     (``chromeNNN_macos`` với UA Mac) dù crawler chạy trên hệ điều hành nào, nên phiên bắt từ Chrome trên
     Mac phát lại được từ VPS Linux với cùng UA, vân tay và proxy. Còn trình duyệt thật
     (new_facebook_context) vẫn phải chạy trên đúng hệ điều hành của phiên.
+
+    Args:
+        headers: Các header của yêu cầu HTTP.
     """
     ua = headers.get("user-agent") or ""
     system = ua_system(ua)
@@ -107,6 +110,7 @@ def new_facebook_context(browser, account_key=None, *, redis_cache=None, **kwarg
 
 
 def save_native_state(cache, account, context):
+    """Lưu `native_state`."""
     from social_crawler.spiders.facebook.auth.cookies import IMPORTED_AT_KEY, RECIPE_KEY_TEMPLATES, save_browser_state
 
     state = context.storage_state()

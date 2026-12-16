@@ -184,7 +184,11 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
 
     def _comment_target_id(self, post_id: str) -> str:
         """Feedback id của bài. 02/12/2026: id ghép không còn đúng (Facebook dùng feedback:pfbid...); dùng id thật mà
-        luồng bình luận công khai đã đọc từ trang bài và cache, chưa có thì mới ghép như cũ."""
+        luồng bình luận công khai đã đọc từ trang bài và cache, chưa có thì mới ghép như cũ.
+
+        Args:
+            post_id: Mã định danh bài viết.
+        """
         from social_crawler.spiders.facebook.auth.public_comments import PublicCommentsError, feedback_cache_key
 
         try:
@@ -194,6 +198,7 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
         return cached if isinstance(cached, str) and cached else _feedback_id(post_id)
 
     def _get_comments_cache(self):
+        """Lấy `comments_cache`."""
         from social_crawler.spiders.facebook.auth.sdk_fallback import ensure_recipe
 
         if self._redis.get(COMMENTS_REDIS_KEY_TMPL.format(account=self._account)) is None:
@@ -271,6 +276,7 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
         return result
 
     def get_replies(self, legacy_comment_id: str, *, post_id: str, expansion_token: str | None = None, depth: int = 1):
+        """Lấy `replies`."""
         return self._depth_replies(legacy_comment_id, post_id=post_id, expansion_token=expansion_token, depth=depth)
 
     def get_replies_next_page(
@@ -283,6 +289,7 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
         expansion_token: str | None = None,
         depth: int = 1,
     ):
+        """Lấy `replies_next_page`."""
         return self._depth_replies(
             legacy_comment_id, post_id=post_id, expansion_token=expansion_token, cursor=cursor, count=count, depth=depth
         )
@@ -319,7 +326,12 @@ def _build_date_filters(start_date: date, end_date: date) -> list[str]:
     đoán: tháng/ngày là chuỗi không đệm số 0 "YYYY-M"/"YYYY-M-D", và cả bộ lọc được mã hoá
     JSON hai lần - Facebook lưu các tham số ngày bên trong dưới dạng *chuỗi* JSON, không phải
     object lồng, bên trong object bộ lọc ngoài, mà bản thân object đó cũng là một chuỗi JSON
-    bên trong danh sách `filters` (không phải object)."""
+    bên trong danh sách `filters` (không phải object).
+
+    Args:
+        start_date: Ngày bắt đầu của khoảng cần xét.
+        end_date: Ngày kết thúc của khoảng cần xét.
+    """
     inner_args = {
         "start_year": str(start_date.year),
         "start_month": f"{start_date.year}-{start_date.month}",
@@ -335,5 +347,9 @@ def _build_date_filters(start_date: date, end_date: date) -> list[str]:
 def _feedback_id(post_id: str) -> str:
     """Các query danh sách comment của Facebook định địa chỉ một bài bằng feedback id của nó,
     chính là base64("feedback:<post_id>") - đã xác nhận với một request thật bắt được chứ
-    không phải giả định."""
+    không phải giả định.
+
+    Args:
+        post_id: Mã định danh bài viết.
+    """
     return base64.b64encode(f"feedback:{post_id}".encode()).decode()

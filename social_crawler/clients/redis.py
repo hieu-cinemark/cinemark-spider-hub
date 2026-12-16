@@ -31,6 +31,7 @@ class RedisCache:
         password: str | None = None,
         prefix: str = "social_crawler:",
     ):
+        """Khởi tạo `RedisCache`."""
         self._prefix = prefix
         self._client = redis.Redis(
             host=host or os.environ.get("REDIS_HOST", "localhost"),
@@ -83,6 +84,7 @@ class RedisCache:
             pipe.execute()
 
     def delete(self, key: str) -> None:
+        """Xoá khoá khỏi bộ nhớ đệm Redis."""
         try:
             self._client.delete(self._key(key))
         except redis.RedisError as exc:
@@ -109,6 +111,7 @@ class RedisCache:
                     raise
 
     def lpush_capped(self, key: str, value: Any, cap: int) -> None:
+        """Đẩy mục vào đầu danh sách Redis và giới hạn kích thước danh sách."""
         full = self._key(key)
         try:
             self._client.lpush(full, json.dumps(value, ensure_ascii=False))
@@ -185,6 +188,7 @@ class RedisCache:
             self._log_op_failed("lrem", processing_key, exc)
 
     def lrange_json(self, key: str) -> list[Any]:
+        """Đọc một đoạn danh sách Redis và giải mã các mục JSON."""
         items = []
         for raw in self._client.lrange(self._key(key), 0, -1) or []:
             item = loads_or_none(raw, source="redis_list")
@@ -301,6 +305,7 @@ class RedisCache:
         )
 
     def lpush_json(self, key: str, value: Any) -> None:
+        """Tuần tự hoá dữ liệu sang JSON rồi đẩy vào đầu danh sách Redis."""
         try:
             self._client.lpush(self._key(key), json.dumps(value, ensure_ascii=False))
         except redis.RedisError as exc:
@@ -324,6 +329,7 @@ class RedisCache:
             raise
 
     def sismember(self, key: str, member: str) -> bool:
+        """Kiểm tra một giá trị có thuộc tập Redis hay không."""
         try:
             return bool(self._client.sismember(self._key(key), member))
         except redis.RedisError as exc:
@@ -344,6 +350,7 @@ class RedisCache:
             raise
 
     def ping(self) -> bool:
+        """Kiểm tra kết nối đến Redis."""
         try:
             return bool(self._client.ping())
         except redis.RedisError as exc:

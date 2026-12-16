@@ -75,6 +75,7 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         *args,
         **kwargs,
     ):
+        """Khởi tạo `TikTokChannelVideosSpider`."""
         super().__init__(*args, **kwargs)
         self.username = username.lstrip("@").strip()
         # Spider này không cần hiểu bên trong - chỉ truyền tiếp lên từng item được yield để cùng
@@ -135,6 +136,7 @@ class TikTokChannelVideosSpider(scrapy.Spider):
         logger.info("crawl_finished", telegram=True, posts=self._post_count, username=self.username)
 
     async def _crawl_with_fresh_identity(self) -> AsyncIterator[TikTokChannelVideoItem]:
+        """Thu thập `with_fresh_identity`."""
         client = await asyncio.to_thread(TikTokChannelClient, synthetic=True)
         await asyncio.to_thread(client.warm_session)
 

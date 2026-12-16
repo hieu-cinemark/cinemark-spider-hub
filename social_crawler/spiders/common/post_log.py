@@ -12,7 +12,12 @@ _WHITESPACE_RE = re.compile(r"\s+")
 
 
 def preview(text: str | None, limit: int = _PREVIEW_CHARS) -> str:
-    """Nội dung gọn trên một dòng: gộp xuống dòng/khoảng trắng, cắt ở `limit` ký tự."""
+    """Nội dung gọn trên một dòng: gộp xuống dòng/khoảng trắng, cắt ở `limit` ký tự.
+
+    Args:
+        text: Văn bản đầu vào.
+        limit: Số mục tối đa cần lấy hoặc xử lý (mặc định `_PREVIEW_CHARS`).
+    """
     flat = _WHITESPACE_RE.sub(" ", text or "").strip()
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 

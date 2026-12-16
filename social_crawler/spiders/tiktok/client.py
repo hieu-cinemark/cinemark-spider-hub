@@ -47,6 +47,7 @@ from social_crawler.db.proxy_settings import get_provider, get_setting
 from social_crawler.runtime import pool
 from social_crawler.spiders.tiktok.auth.accounts import is_logged_in_cookie, next_account
 from social_crawler.spiders.tiktok.auth.cookies import cookie_map
+from social_crawler.spiders.tiktok.signature.common import fresh_f8
 from social_crawler.spiders.tiktok.signature.dynosaur import get_X_Dynosaur
 from social_crawler.spiders.tiktok.signature.gnarly import get_X_Gnarly
 
@@ -131,6 +132,7 @@ class TikTokClient:
         synthetic: bool = False,
         android: bool = False,
     ):
+        """Khởi tạo `TikTokClient`."""
         self._redis = redis_cache or RedisCache()
         self._synthetic = synthetic
         # Chế độ app Android (chỉ cho danh tính synthetic): tham số/UA/impersonate của app, msToken giả, không GET trang chủ để
@@ -147,6 +149,12 @@ class TikTokClient:
         # Phiên này đã có lần gọi có ký nào được trả lời chưa - lần gọi có ký ĐẦU TIÊN của một phiên hay nhận 200 rỗng
         # rồi lần thử lại trên cùng phiên thì được (xem _request).
         self._answered = False
+        # f8 là dấu vân tay THIẾT BỊ trong payload của cả X-Dynosaur lẫn X-Gnarly, nên nó phải đi theo danh
+        # tính: một giá trị cho mỗi client, không đổi giữa các request của client đó (một trình duyệt thật giữ
+        # một f8 suốt phiên). Trước 16/12/2026 hai bộ ký tự cache f8 riêng ở cấp module, nên chúng khai HAI
+        # dấu vân tay thiết bị khác nhau trong cùng một request, và cả hai lại cố định suốt đời process - mọi
+        # danh tính synthetic trông như cùng một máy. Xem signature/common.py.
+        self._f8 = fresh_f8()
 
         if synthetic:
             # Bất biến mà cả nhánh này tồn tại để giữ: device_id/odinId, IP proxy, và bộ cookie
@@ -234,7 +242,17 @@ class TikTokClient:
                     "re-capture from a real browser session."
                 )
             self._cookies = cookies
-            self._ms_token = cookies.get("msToken", "")
+            # KHÔNG dùng msToken thật của trình duyệt (cột cookie có thể mang một cái). Đã đo thật
+            # 16/12/2026 trên 2 tài khoản trong pool: với msToken thật thì /api/challenge/item_list/ trả
+            # 200 body rỗng, đổi sang msToken giả cùng độ dài thì ra 14-15 video, cùng tài khoản/cùng IP.
+            # Bỏ hẳn msToken khỏi query cũng ra dữ liệu, còn giữ msToken thật ở BẤT KỲ đâu (query hay
+            # cookie) đều rỗng - nên nguồn phải là giá trị đó, không phải việc có mặt hay không.
+            # msToken của một phiên trình duyệt cũ đã hết hạn theo thời gian, còn chữ ký ở đây tính bằng
+            # khoá mới mỗi request: TikTok đối chiếu hai thứ đó và từ chối lệch.
+            # Sinh msToken giả đúng như nhánh synthetic vẫn làm (generate_fake_ms_token), và loại cookie
+            # msToken cũ đi để nó không đi kèm như một giá trị mâu thuẫn thứ hai.
+            self._ms_token = generate_fake_ms_token()
+            self._cookies.pop("msToken", None)
             self._verify_fp = cookies.get("s_v_web_id", "")
             self._device_id = account["id"]
             self._odin_id = account["token"]
@@ -245,17 +263,33 @@ class TikTokClient:
             # hơn đáng kể cho mỗi hashtag so với danh tính chỉ-khách khi request được trình duyệt thật ký
             # - xem tham số user_is_login của _request() bên dưới.
             #
-            # force_guest ghi đè thành False bất kể trạng thái đăng nhập thật của cookie - client này
-            # (TikTokHashtagClient/phát lại comment) ký ở local bằng gnarly.py, thứ chỉ tạo ra chữ ký mà
-            # TikTok chấp nhận cho request *khách* (user_is_login=false); request đã đăng nhập còn cần một
-            # header X-Dynosaur thật mà chỉ JS của TikTok tính được (đã xác nhận bằng thử trực tiếp với
-            # signer cũ, trước 2026-10-13 - chưa thử lại đường đã đăng nhập với signer 5.3.2 mới), nên
-            # một request ký ở local mà khai là
-            # đã đăng nhập chỉ nhận response rỗng kể cả với cookie sessionid hoàn toàn hợp lệ. Mọi tài
-            # khoản tiktok đang bật tình cờ đều mang sessionid thật (bắt cho thử nghiệm đăng nhập bằng
-            # trình duyệt) - không có phần ghi đè này, client này sẽ không còn tài khoản dùng được nào để
-            # xoay sang.
-            self._is_logged_in = False if force_guest else is_logged_in_cookie(account["cookie"])
+            # Mọi request của client này đều ký ở local bằng gnarly.py, mà chữ ký đó TikTok CHỈ chấp nhận
+            # cho request khách (user_is_login=false). Request đã đăng nhập cần một X-Dynosaur thật do JS
+            # của TikTok tính, thứ project này không có bản cài đặt local nào tạo được.
+            #
+            # Đã xảy ra thật (16/12/2026): hai tài khoản trong pool (zacharyx0v5rjones@hotmail.com,
+            # kqublduje4941@hotmail.com, cùng qua proxy 103.51.120.98) nhận 200 body rỗng ở
+            # /api/challenge/item_list/ và /api/search/general/full/ trong khi /api/challenge/detail/
+            # (cùng IP, cùng danh tính) vẫn trả dữ liệu - đúng chữ ký của một request khai user_is_login=true
+            # vì cookie của chúng mang sessionid thật. Không có ghi đè này thì mọi dòng đã đăng nhập đều
+            # rơi vào đó, và triệu chứng trông y hệt "cookie đã cũ".
+            #
+            # Vì thế một request ký ở local LUÔN phải khai user_is_login=false, bất kể cookie có sessionid
+            # hay không. Đây là bất biến của bộ ký local, không phải lựa chọn của từng chỗ gọi.
+            #
+            # Trước đây cờ này mặc định False và KHÔNG chỗ gọi nào truyền True, nên bất biến bị vô hiệu và
+            # mọi dòng có sessionid đều khai user_is_login=true - đúng lỗi ở trên. `require_login` vẫn giữ
+            # nguyên ý nghĩa cũ (dòng phải có sessionid mới được chọn), chỉ phần khai báo là cố định khách.
+            del force_guest  # giữ tham số cho chỗ gọi cũ; giá trị không còn ảnh hưởng gì
+            self._is_logged_in = False
+            if is_logged_in_cookie(account["cookie"]):
+                # Không phải lỗi: đây là tài khoản có sessionid thật nhưng client này vẫn phải khai khách.
+                # Log để lần sau nhìn "200 body rỗng ở item_list" là biết ngay không phải cookie hỏng.
+                logger.info(
+                    "tiktok_signed_as_guest_only",
+                    device_id=self._device_id,
+                    note="cookie has sessionid but this client signs locally as a guest",
+                )
 
             # Phiên đã đăng nhập cũng đi qua cổng US, nhưng giữ nguyên IP (không gọi link reset) - xoay IP giữa một
             # phiên có cookie thật là tín hiệu checkpoint. Chỉ khi gói US chưa cấu hình mới dùng proxy đã ghim.
@@ -442,21 +476,16 @@ class TikTokClient:
         Ký đúng như webmssdk 5.3.2 của trình duyệt - đã xác nhận bằng cách giải mã token thật bắt
         được (2026-10-13), không phải theo README của signer:
           1. base = mọi tham số sắp theo chữ cái, trừ msToken (thứ tự sai -> 200 rỗng, 2026-09-17);
-          2. X-Dynosaur ký trên base (hash FNV của đúng chuỗi base), kèm đường dẫn referer;
+          2. X-Dynosaur ký trên base (băm biến thể FNV của đúng chuỗi base - xem signature/dynosaur.fnv1a),
+             kèm đường dẫn referer;
           3. X-Gnarly ký trên base + X-Dynosaur + msToken (md5 của đúng chuỗi đó);
           4. nối X-Bogus=1 và X-Gnarly.
         Mọi endpoint TikTok mà project này dùng đều nhận dạng này (A/B 2026-10-13). Một X-Dynosaur
         sai thì bị 200 rỗng, nên không bao giờ gửi một giá trị đoán bừa.
         """
-        # Ưu tiên msToken vừa được Set-Cookie bởi response trước (hành vi jar của trình duyệt). Quay
-        # về giá trị lúc tạo là ổn khi chưa có cái mới nào tới.
-        jar_ms = ""
-        try:
-            jar_ms = self._session.cookies.get("msToken") or self._cookies.get("msToken") or ""
-        except Exception:  # noqa: BLE001 - đọc msToken từ cookie jar là cố gắng tối đa, lỗi thì dùng bản lưu
-            jar_ms = self._cookies.get("msToken") or ""
-        if jar_ms:
-            self._ms_token = jar_ms
+        # KHÔNG đọc lại msToken từ cookie jar để đè lên self._ms_token: giá trị trong jar là msToken thật
+        # của phiên trình duyệt, thứ làm body rỗng (đo 16/12/2026, xem __init__). msToken dùng để ký luôn
+        # là giá trị tự sinh của client này, đổi mới khi response Set-Cookie một cái khác ở dưới.
 
         if self._android:
             # Chế độ Android: tham số tĩnh của app, UA app, không root_referer; extra_params (aweme_id/item_id/count/cursor/
@@ -503,12 +532,19 @@ class TikTokClient:
         # quote (khoảng trắng -> %20) như trình duyệt, không phải quote_plus mặc định của urlencode -
         # chữ ký hash đúng chuỗi được gửi đi, nên keyword có khoảng trắng phải mã hoá giống hệt.
         base = urlencode(sorted(params.items()), quote_via=quote)
+        # Cả hai bộ ký nhận CÙNG một f8 của danh tính này: một trình duyệt thật ký X-Dynosaur và X-Gnarly
+        # bằng cùng một dấu vân tay thiết bị (xem self._f8 trong __init__).
         signed = (
-            base + "&" + urlencode([("X-Dynosaur", get_X_Dynosaur(base, user_agent, "", url=referer))], quote_via=quote)
+            base
+            + "&"
+            + urlencode(
+                [("X-Dynosaur", get_X_Dynosaur(base, user_agent, "", url=referer, f8=self._f8))],
+                quote_via=quote,
+            )
         )
         if self._ms_token:
             signed += "&" + urlencode([("msToken", self._ms_token)], quote_via=quote)
-        gnarly = get_X_Gnarly(signed, user_agent=user_agent)
+        gnarly = get_X_Gnarly(signed, user_agent=user_agent, f8=self._f8)
         url = f"{endpoint}?{signed}&" + urlencode([("X-Bogus", STATIC_X_BOGUS), ("X-Gnarly", gnarly)], quote_via=quote)
 
         logger.info(
@@ -523,14 +559,16 @@ class TikTokClient:
         self._throttle()
         resp = self._post_with_retry(url, headers)
 
-        # Giữ cookie danh tính đồng bộ với những gì TikTok đã xoay ở response này (đặc biệt là
-        # msToken — mỗi item_list thành công đều Set-Cookie một cái mới).
+        # Giữ cookie danh tính đồng bộ với những gì TikTok đã xoay ở response này. Riêng `msToken` thì
+        # KHÔNG nhận: một cái vừa Set-Cookie vẫn là msToken thật của phiên, đúng loại giá trị làm body rỗng
+        # khi ghép với chữ ký tính bằng khoá mới (đo 16/12/2026, xem __init__). Chữ ký của request sau dùng
+        # tiếp msToken tự sinh của client này.
         try:
             for name, value in resp.cookies.items():
-                self._cookies[name] = value
                 if name == "msToken":
-                    self._ms_token = value
-        except Exception:  # noqa: BLE001, S110 - đọc msToken từ cookie jar là cố gắng tối đa, lỗi thì dùng bản lưu
+                    continue
+                self._cookies[name] = value
+        except Exception:  # noqa: BLE001, S110 - đọc cookie từ response là cố gắng tối đa, lỗi thì bỏ qua
             pass
 
         if len(resp.content) == 0:

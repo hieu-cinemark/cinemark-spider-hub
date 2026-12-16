@@ -43,11 +43,20 @@ __all__ = [
 def is_valid_cookie_name(name: str) -> bool:
     """Bỏ rác do Playwright/tách header (giá trị bị đẩy lên thành tên). Một lần restore từng lưu
     một khối MSA 400 ký tự kết thúc bằng `|tt_csrf_token` làm tên cookie; item_list đã đăng
-    nhập sau đó trả 200 rỗng."""
+    nhập sau đó trả 200 rỗng.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     return bool(name) and len(name) <= _MAX_COOKIE_NAME_LEN and _COOKIE_NAME_RE.fullmatch(name) is not None
 
 
 def parse_cookie_header(raw: str) -> dict[str, str]:
+    """Phân tích `cookie_header`.
+
+    Args:
+        raw: Giá trị thô từ nguồn dữ liệu.
+    """
     return cookie_map(parse_raw_cookie_header(raw or ""))
 
 

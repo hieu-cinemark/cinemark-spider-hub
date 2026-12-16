@@ -35,7 +35,11 @@ def _varint(value: int) -> bytes:
 
 
 def hashtag_name(keyword: str) -> str:
-    """ "#BoSuaBay " -> "bosuabay" (tên hashtag không phân biệt hoa thường, không có khoảng trắng)."""
+    """"#BoSuaBay " -> "bosuabay" (tên hashtag không phân biệt hoa thường, không có khoảng trắng).
+
+    Args:
+        keyword: Từ khoá cần xử lý.
+    """
     return "".join(keyword.split()).lstrip("#").lower()
 
 

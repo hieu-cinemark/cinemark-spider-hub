@@ -105,7 +105,11 @@ _BOOTSTRAP_TYPES = {
 def _is_valid_storage_state(state: Any) -> bool:
     """Cùng lý do như facebook.auth.bootstrap._is_valid_storage_state - một cache hỏng/thiếu nên
     kích hoạt đăng nhập mới thay vì một lần crash không chẩn đoán được sâu bên trong
-    Playwright."""
+    Playwright.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     if not isinstance(state, dict) or not isinstance(state.get("cookies"), list):
         return False
     cookie_names = {c.get("name") for c in state["cookies"] if isinstance(c, dict)}

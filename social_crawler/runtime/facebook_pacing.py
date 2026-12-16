@@ -9,6 +9,7 @@ COOKIE_DOMAIN = ".facebook.com"
 
 
 def rest_range(account_id: str, minimum: float, jitter: float) -> tuple[float, float]:
+    """Tính khoảng thời gian nghỉ có thể dùng giữa các lượt yêu cầu."""
     if not math.isfinite(minimum) or minimum <= 0 or not math.isfinite(jitter) or jitter < 0:
         raise ValueError("Facebook request rest requires a positive minimum and nonnegative jitter")
     digest = hashlib.sha256(f"facebook-rest:v1:{account_id}".encode()).digest()
@@ -23,6 +24,7 @@ class PacedSession:
     """Giữ nguyên cách gửi; vẫn ghi lúc xong kể cả khi lỗi mạng."""
 
     def __init__(self, session, finished):
+        """Khởi tạo `PacedSession`."""
         self._wrapped = session
         self._finished = finished
         self._seeded = set()

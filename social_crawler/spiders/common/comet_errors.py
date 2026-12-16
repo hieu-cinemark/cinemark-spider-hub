@@ -40,7 +40,11 @@ TRANSPORT_ERRORS = (curl_requests.RequestsError,)
 
 
 def url_without_query(url: Any) -> str:
-    """Scheme, host, path: query có thể mang token nên không đưa vào dòng thời gian."""
+    """Scheme, host, path: query có thể mang token nên không đưa vào dòng thời gian.
+
+    Args:
+        url: Địa chỉ URL cần xử lý.
+    """
     return str(url or "").split("?", 1)[0][:200]
 
 

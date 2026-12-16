@@ -34,6 +34,7 @@ class ProbeBudget:
     """Số request thăm dò còn lại của cả lượt chạy."""
 
     def __init__(self, total: int) -> None:
+        """Khởi tạo `ProbeBudget`."""
         self.left = max(0, int(total))
 
     def take(self) -> bool:

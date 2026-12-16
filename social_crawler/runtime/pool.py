@@ -85,7 +85,11 @@ class NoProxyLeaseError(ProxyPoolExhaustedError):
 def build_proxy_url(proxy: ProxyRow | dict) -> str:
     """URL http:// cho một dòng proxy (hoặc bất kỳ dict nào có url/username/password). Chỉ kèm
     thông tin đăng nhập khi có đủ cả hai - dòng proxy dùng whitelist IP có username/password
-    NULL, trước đây bị hiển thị thành "http://None:None@"."""
+    NULL, trước đây bị hiển thị thành "http://None:None@".
+
+    Args:
+        proxy: Địa chỉ proxy dùng cho kết nối.
+    """
     if proxy.get("username") and proxy.get("password"):
         return f"http://{proxy['username']}:{proxy['password']}@{proxy['url']}"
     return f"http://{proxy['url']}"
@@ -94,7 +98,11 @@ def build_proxy_url(proxy: ProxyRow | dict) -> str:
 def abort_spider_for_network_error(exc: BaseException) -> None:
     """Không bao giờ trả về. Cạn pool proxy → PROXY_EXHAUSTED_EXIT_CODE để consumer xếp hàng
     lại; mọi lỗi mạng khác → exit 1 (job thất bại, không phải một lượt crawl rỗng thành
-    công)."""
+    công).
+
+    Args:
+        exc: Ngoại lệ bắt được.
+    """
     import sys
 
     exhausted = isinstance(exc, ProxyPoolExhaustedError) or isinstance(
@@ -112,7 +120,12 @@ def abort_spider_for_network_error(exc: BaseException) -> None:
 
 
 def account_pinned_proxy_usable(platform: str, account_key: str) -> bool:
-    """Không còn ghim proxy (13/11/2026): tài khoản luôn chạy được nếu nền tảng có proxy - giữ hàm cho chỗ gọi cũ."""
+    """Không còn ghim proxy (13/11/2026): tài khoản luôn chạy được nếu nền tảng có proxy - giữ hàm cho chỗ gọi cũ.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+    """
     return True
 
 
@@ -123,7 +136,11 @@ def acquire_account(platform: str) -> Account | None:
 
     Cảnh báo (logger.error, không chỉ trả None) khi nền tảng này thực sự đã cấu hình tài
     khoản nhưng tất cả hiện đều không dùng được - đó là sự cố thật (việc thu thập của cả nền
-    tảng đang đứng), khác với một cấu hình mới chưa từng có tài khoản nào."""
+    tảng đang đứng), khác với một cấu hình mới chưa từng có tài khoản nào.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     from social_crawler.accounts.warmup import unwarmed_account_ids
 
     account = claim_account(platform, exclude=unwarmed_account_ids(platform))
@@ -150,9 +167,15 @@ def raise_no_account_available(platform: str) -> None:
     """Không bao giờ trả về: bootstrap gọi khi acquire_account() trả None ngoài chế độ đăng nhập tay - không có slot "default"
     chạy thay (slot đó không có pool, không có giữ chỗ proxy). Còn tài khoản có pool nhưng đang cooldown/nuôi/checkpoint tạm
     thì ProxyPoolExhaustedError (job xếp lại, chờ tài khoản hồi); chỉ có tài khoản chưa có pool thì AccountHasNoPoolError
-    (không xếp lại); không có tài khoản nào thì RuntimeError rõ ràng (không xếp lại)."""
+    (không xếp lại); không có tài khoản nào thì RuntimeError rõ ràng (không xếp lại).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     if has_enabled_accounts(platform):
-        raise ProxyPoolExhaustedError(f"{platform}: no account is available right now (cooling down / warming up); retry later")
+        raise ProxyPoolExhaustedError(
+            f"{platform}: no account is available right now (cooling down / warming up); retry later"
+        )
     if count_enabled_accounts_without_pool(platform):
         raise AccountHasNoPoolError(f"{platform}: every enabled account has no pool, so none of them may run")
     raise RuntimeError(f"{platform}: no enabled account to run with; add one or use --manual for the manual login slot")
@@ -174,7 +197,11 @@ def acquire_proxy(platform: str) -> ProxyRow | None:
     """Proxy tốt nhất hiện có, không cooldown, của nền tảng - xem db.claim_proxy. None nghĩa là
     hiện không có proxy nào dùng được (chưa cấu hình, hoặc (các) proxy duy nhất có sẵn đang
     giữa cooldown) - mọi chỗ gọi vốn đã coi "không có proxy" là kết quả hợp lệ, chỉ dùng
-    khi bật."""
+    khi bật.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
     proxy = claim_proxy(platform)
     if proxy is not None:
         logger.debug("proxy_acquired", platform=platform, proxy_url=proxy["url"])
@@ -195,7 +222,12 @@ def release_proxy(proxy: ProxyRow, *, success: bool, keep_lease: bool = False) -
 
 def require_account_pool(platform: str, account_key: str) -> str:
     """pool_id của tài khoản; raise AccountHasNoPoolError khi tài khoản không có pool (hoặc không có dòng nào) - job KHÔNG được
-    chạy và KHÔNG xếp lại. Không đọc được D1 thì raise ProxyPoolExhaustedError (xếp lại, không coi là "không có pool")."""
+    chạy và KHÔNG xếp lại. Không đọc được D1 thì raise ProxyPoolExhaustedError (xếp lại, không coi là "không có pool").
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+    """
     try:
         pool_id = get_account_pool_id(platform, account_key)
     except d1.D1Error as exc:
@@ -234,7 +266,14 @@ def check_login_egress(
 ) -> str:
     """IP đầu ra thật của proxy (dạng cấu hình Playwright) trước khi mở phiên đăng nhập / Restore. Không đo được thì raise - không
     mở tài khoản trên một đường mạng chưa xác nhận. Đổi IP giữa các phiên chỉ ghi log, không chặn: IP nhà mạng đổi là bình
-    thường; log này để đối chiếu thời điểm khi có checkpoint. Không gửi gì tới nền tảng."""
+    thường; log này để đối chiếu thời điểm khi có checkpoint. Không gửi gì tới nền tảng.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+        proxy: Địa chỉ proxy dùng cho kết nối.
+        cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
+    """
     server = str(proxy["server"]).removeprefix("http://")
     auth = f"{proxy['username']}:{proxy['password']}@" if proxy.get("username") and proxy.get("password") else ""
     url = f"http://{auth}{server}"

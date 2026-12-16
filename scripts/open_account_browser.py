@@ -92,6 +92,7 @@ def chrome_app_for(platform: str, override: str | None) -> str:
 
 
 def load_accounts(ids: list[int]) -> list[dict]:
+    """Nạp các tài khoản."""
     with connect() as conn:
         return conn.execute(
             "SELECT id, platform, account_id, email, enabled, status, pool_id FROM platform_accounts "
@@ -101,7 +102,11 @@ def load_accounts(ids: list[int]) -> list[dict]:
 
 
 def lease_owner(row: dict) -> str:
-    """Khoá giữ chỗ proxy của tài khoản - đúng khoá job cào dùng (email, không có thì id tài khoản trên nền tảng)."""
+    """Khoá giữ chỗ proxy của tài khoản - đúng khoá job cào dùng (email, không có thì id tài khoản trên nền tảng).
+
+    Args:
+        row: Một bản ghi nguồn.
+    """
     return str(row.get("email") or row["account_id"]).strip().lower()
 
 
@@ -154,7 +159,11 @@ def hold_until_interrupted(held: list[tuple[dict, str]], cache: RedisCache) -> N
 def main(argv: list[str] | None = None) -> int:
     """Điểm vào dòng lệnh: chọn tài khoản (theo id hoặc `DEFAULT_ACCOUNTS`), giữ chỗ một proxy đang trống của nền tảng (hoặc
     `--proxy-port`), đo IP và mở Chrome thật với hồ sơ riêng trong ~/fb-profiles. `--dry-run` chỉ in kế hoạch (không giữ chỗ),
-    `--login` mở thêm tab đăng nhập; trả mã thoát 0 nếu mở xong, khác 0 nếu tham số/proxy không hợp lệ."""
+    `--login` mở thêm tab đăng nhập; trả mã thoát 0 nếu mở xong, khác 0 nếu tham số/proxy không hợp lệ.
+
+    Args:
+        argv: Danh sách đối số dòng lệnh (mặc định `None`).
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ids", nargs="*", type=int, help="id dòng platform_accounts")
     parser.add_argument(

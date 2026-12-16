@@ -11,11 +11,21 @@ def join_runs(node: dict) -> str:
 
 
 def get_channel_id_from_owner(video: dict) -> str | None:
+    """Lấy `channel_id_from_owner`.
+
+    Returns:
+        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
+    """
     owner_runs = video.get("ownerText", {}).get("runs", [{}])
     return owner_runs[0].get("navigationEndpoint", {}).get("browseEndpoint", {}).get("browseId")
 
 
 def extract_continuation_token(item: dict) -> str | None:
+    """Trích xuất `continuation_token`.
+
+    Returns:
+        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
+    """
     return (
         item.get("continuationItemRenderer", {})
         .get("continuationEndpoint", {})
@@ -25,6 +35,7 @@ def extract_continuation_token(item: dict) -> str | None:
 
 
 def get_continuation_items(data: dict) -> list[dict]:
+    """Lấy `continuation_items`."""
     commands = data.get("onResponseReceivedCommands") or data.get("onResponseReceivedActions") or []
     return (commands[0].get("appendContinuationItemsAction", {}).get("continuationItems", [])) if commands else []
 
@@ -45,6 +56,7 @@ def find_tab_by_url_suffix(tabs: list[dict], suffix: str) -> dict | None:
 
 
 def parse_video_renderer(video: dict) -> dict:
+    """Phân tích `video_renderer`."""
     views_raw = video.get("viewCountText", {}).get("simpleText", "") or video.get("shortViewCountText", {}).get(
         "simpleText", ""
     )

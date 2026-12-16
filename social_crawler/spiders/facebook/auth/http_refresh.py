@@ -40,7 +40,11 @@ EXIT_IP_TIMEOUT_SECONDS = 5
 
 
 def logout_signal(headers) -> str | None:
-    """Header nào báo đăng xuất. Dòng thời gian cần biết: một tên chung không phân biệt được hai tín hiệu (04/11/2026)."""
+    """Header nào báo đăng xuất. Dòng thời gian cần biết: một tên chung không phân biệt được hai tín hiệu (04/11/2026).
+
+    Args:
+        headers: Các header của yêu cầu HTTP.
+    """
     values = {str(k).lower(): str(v).lower() for k, v in headers.items()}
     if re.search(r'(?:^|[,;]\s*)c_user\s*=\s*"?deleted\b', values.get("set-cookie", "")):
         return "set_cookie_c_user_deleted"
@@ -57,6 +61,11 @@ def redirects_to_checkpoint(headers) -> bool:
 
 
 def extract_tokens(text: str) -> dict[str, str]:
+    """Trích xuất `tokens`.
+
+    Args:
+        text: Văn bản đầu vào.
+    """
     result = {}
     for key, patterns in {
         "fb_dtsg": [
@@ -84,6 +93,7 @@ def extract_tokens(text: str) -> dict[str, str]:
 
 
 def classify_error(parsed) -> str | None:
+    """Phân loại lỗi."""
     if not isinstance(parsed, dict):
         return None
     messages = [str(e.get("message", "")).lower() for e in (parsed.get("errors") or []) if isinstance(e, dict)]
@@ -99,7 +109,11 @@ def classify_error(parsed) -> str | None:
 def is_empty_node(parsed) -> bool:
     """HTTP 200, không lỗi, nhưng `data` chỉ có `node: null` và `extensions.is_final` - "rỗng mềm" (18/11/2026, học từ
     facebook-gql-scraper). Facebook trả dạng này khi bóp nhẹ tài khoản/IP thay vì báo lỗi; bài đã xoá / không xem được cũng
-    ra đúng dạng này, nên một lần đơn lẻ chưa nói lên gì."""
+    ra đúng dạng này, nên một lần đơn lẻ chưa nói lên gì.
+
+    Returns:
+        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
+    """
     if not isinstance(parsed, dict) or set(parsed) != {"data", "extensions"}:
         return False
     extensions = parsed.get("extensions")
@@ -138,7 +152,12 @@ def error_summary(parsed) -> dict[str, list[str]]:
 
 
 def check_security_errors(client, response) -> None:
-    """Chỉ xét trường lỗi có cấu trúc; không bao giờ coi nội dung người dùng là tín hiệu bảo mật."""
+    """Chỉ xét trường lỗi có cấu trúc; không bao giờ coi nội dung người dùng là tín hiệu bảo mật.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+        response: Phản hồi nhận được từ dịch vụ.
+    """
     from social_crawler.spiders.common.comet_errors import (
         AccountRestrictedError,
         GraphQLResponseError,
@@ -282,6 +301,7 @@ def discover_public(cache, *, proxy_id=None, pages=None) -> dict[str, str]:
 
 
 def save_tokens(client, tokens: dict[str, str]) -> None:
+    """Lưu `tokens`."""
     from social_crawler.spiders.facebook.auth.sdk_fallback import full_body_enabled
 
     if not full_body_enabled():
@@ -319,7 +339,11 @@ def save_tokens(client, tokens: dict[str, str]) -> None:
 
 
 def persist_response_cookies(client) -> None:
-    """Chỉ sau khi kiểm response. Gia hạn cookie không gia hạn tuổi token GraphQL."""
+    """Chỉ sau khi kiểm response. Gia hạn cookie không gia hạn tuổi token GraphQL.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+    """
     if not isinstance(client._session, PacedSession) or getattr(client, "_session_dead", False):
         return
     current = client._cache.get("cookies") or {}
@@ -370,7 +394,11 @@ def forget_removed_cookies(client, removed: set[str]) -> None:
 
 def measure_exit_ip(client) -> str | None:
     """IP thoát hiện tại của proxy mà client đang dùng, đo bằng một request riêng (không cookie, không qua PacedSession) nên
-    không tính vào hạn mức hay nhịp request Facebook. Không bao giờ ném lỗi; không đo được thì trả None."""
+    không tính vào hạn mức hay nhịp request Facebook. Không bao giờ ném lỗi; không đo được thì trả None.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+    """
     proxy_cfg = getattr(client, "_proxy_cfg", None)
     if not proxy_cfg:
         return None
@@ -433,7 +461,11 @@ def rest_security_redirect(client, location: str, proxy_url: str | None, exit_ip
 def refresh(client) -> bool:
     """Làm mới token phiên bằng một GET trang chủ Facebook với cookie của client, không theo chuyển hướng. Trả True khi trang
     trả đúng tài khoản (USER_ID khớp c_user) và có fb_dtsg, rồi lưu token; trả False khi bị chuyển hướng (ghi lại nơi chuyển tới)
-    hoặc trang không chứng minh được đã đăng nhập. Tín hiệu đăng xuất / checkpoint / hạn chế thì ném lỗi tương ứng."""
+    hoặc trang không chứng minh được đã đăng nhập. Tín hiệu đăng xuất / checkpoint / hạn chế thì ném lỗi tương ứng.
+
+    Args:
+        client: Client thực hiện yêu cầu.
+    """
     from social_crawler.spiders.common.comet_errors import TRANSPORT_ERRORS, AccountRestrictedError
     from social_crawler.spiders.facebook.auth.sdk_fallback import check_response, raise_network_stop
 
@@ -492,6 +524,7 @@ def refresh(client) -> bool:
 
 
 def main():
+    """Chạy điểm vào của công cụ dòng lệnh."""
     import argparse
 
     from social_crawler.clients.redis import RedisCache

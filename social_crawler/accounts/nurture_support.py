@@ -58,6 +58,17 @@ def _valid_state(state: Any, required: tuple[str, ...]) -> bool:
 
 
 def load_state(platform: str, account: dict[str, str], redis_cache: RedisCache, account_key: str) -> dict | None:
+    """Nạp `state`.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account: Tài khoản dùng cho thao tác.
+        redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis.
+        account_key: Khoá nhận diện tài khoản.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
     cfg = PLATFORMS[platform]
     state_key = cfg["state_key"].format(account=account_key)
     stored = redis_cache.get(state_key)
@@ -95,7 +106,12 @@ class NurtureProxyUnavailable(RuntimeError):
 def proxy_for(platform: str, account_key: str) -> tuple[dict | None, dict | None]:
     """Proxy ĐÃ GHIM của tài khoản (cùng IP crawler dùng với cookie này). Trước 19/10/2026 lượt làm ấm chạy không proxy -
     tức IP datacenter của VPS - khi proxy đã ghim đang cooldown hoặc login_use_proxy tắt: cùng một session hiện ra từ hai
-    IP khác hẳn, đúng tín hiệu Meta khoá. Giờ không có proxy dùng được thì bỏ lượt (NurtureProxyUnavailable)."""
+    IP khác hẳn, đúng tín hiệu Meta khoá. Giờ không có proxy dùng được thì bỏ lượt (NurtureProxyUnavailable).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_key: Khoá nhận diện tài khoản.
+    """
     try:
         proxy_cfg = pool.acquire_proxy_for_account(platform, account_key, required=True)
     except pool.ProxyPoolExhaustedError as exc:
