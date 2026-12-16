@@ -25,6 +25,7 @@ warning/error/critical (hoặc telegram=True).
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import queue
@@ -171,15 +172,16 @@ def _clean_log_value(value: object) -> str:
 
 
 _VI_STATUS_BY_LEVEL = {
-    "warning": "Cảnh báo",
-    "error": "Thất bại",
-    "critical": "Nghiêm trọng",
-    "info": "Thành công",
+    "warning": "⚠️ Cảnh báo",
+    "error": "🚨 Thất bại",
+    "critical": "🔥 Nghiêm trọng",
+    "info": "✅ Thành công",
 }
 
 _FIELD_LABELS = {
     "proxy_url": "Proxy",
     "proxy": "Proxy",
+    "exit": "Lối thoát",
     "account": "Tài khoản",
     "handle": "Kênh",
     "post_id": "Bài viết",
@@ -194,10 +196,27 @@ _FIELD_LABELS = {
 }
 
 
+_CODE_FIELDS = {
+    "proxy_url",
+    "proxy",
+    "exit",
+    "account",
+    "handle",
+    "post_id",
+    "video_id",
+    "status_code",
+    "error_type",
+    "error_code",
+    "consecutive_failures",
+    "request_id",
+    "run_id",
+}
+_QUOTE_FIELDS = {"error", "hint"}
+
+
 def _telegram_processor(_logger, method_name, event_dict):
     """Chuyển tiếp các event warning/error/critical, cộng mọi event được đánh dấu rõ
-    telegram=True, sang Telegram theo từng dòng tiếng Việt rõ ràng (Nền tảng / Trạng thái /
-    Nội dung / chi tiết đã che secret)."""
+    telegram=True, sang Telegram theo từng khối HTML có icon, màu khối và xuống dòng rõ ràng."""
     module_name = event_dict.pop("_module", "")
     wants_telegram = event_dict.pop("telegram", False)
     is_auto_level = method_name in _TELEGRAM_AUTO_LEVELS
@@ -207,14 +226,28 @@ def _telegram_processor(_logger, method_name, event_dict):
         msg = event_dict.get("msg")
         what = msg if msg and msg != event_name else event_name
         platform = str(event_dict.get("platform", "system")).capitalize()
-        status = _VI_STATUS_BY_LEVEL.get(method_name, "Thông báo")
-        lines = [f"Nền tảng: {platform}", f"Trạng thái: {status}", f"Nội dung: {what}"]
+        status = _VI_STATUS_BY_LEVEL.get(method_name, "ℹ️ Thông báo")
+        lines = [
+            f"<b>{html.escape(status)}</b> · <code>{html.escape(platform)}</code>",
+            "",
+            f"📝 <b>Nội dung:</b> {html.escape(str(what))}",
+        ]
         skip = {"event", "msg", "timestamp", "level", "service", "logger", "platform"}
+        detail_lines: list[str] = []
         for key, value in event_dict.items():
             if key in skip:
                 continue
-            label = _FIELD_LABELS.get(key, key)
-            lines.append(f"{label}: {_clean_log_value(value)}")
+            label = html.escape(str(_FIELD_LABELS.get(key, key)))
+            cleaned = html.escape(_clean_log_value(value))
+            if key in _QUOTE_FIELDS:
+                detail_lines.append(f"• <b>{label}:</b>\n<blockquote>{cleaned}</blockquote>")
+            elif key in _CODE_FIELDS:
+                detail_lines.append(f"• <b>{label}:</b> <code>{cleaned}</code>")
+            else:
+                detail_lines.append(f"• <b>{label}:</b> {cleaned}")
+        if detail_lines:
+            lines.append("")
+            lines.extend(detail_lines)
         _ensure_telegram_worker()
         _telegram_queue.put("\n".join(lines))
     return event_dict
@@ -328,6 +361,73 @@ def _use_colors() -> bool:
     return sys.stdout.isatty()
 
 
+_LEVEL_STYLES = {
+    "debug": ("\x1b[36m", "🔍 DEBUG"),
+    "info": ("\x1b[32m", "ℹ️ INFO "),
+    "warning": ("\x1b[33m", "⚠️ WARN "),
+    "error": ("\x1b[31m", "🚨 ERROR"),
+    "critical": ("\x1b[1;31m", "🔥 CRIT "),
+}
+_META_FIELDS = {"service", "logger", "run_id", "request_id"}
+_ERROR_FIELDS = {"error", "error_type", "error_code"}
+
+
+class _ColoredConsoleRenderer:
+    """Render log ra console có màu ANSI theo mức độ, xuống dòng từng trường để dễ đọc."""
+
+    def __init__(self, *, colors: bool) -> None:
+        self._colors = colors
+
+    def _paint(self, code: str, text: str) -> str:
+        return f"{code}{text}\x1b[0m" if self._colors else text
+
+    def __call__(self, _logger, _method_name: str, event_dict: dict) -> str:
+        data = dict(event_dict)
+        ts = str(data.pop("timestamp", ""))
+        level = str(data.pop("level", "info")).lower()
+        platform = str(data.pop("platform", ""))
+        event = str(data.pop("event", ""))
+        msg = data.pop("msg", None)
+        exc = data.pop("exception", None)
+        stack = data.pop("stack", None)
+
+        level_color, level_badge = _LEVEL_STYLES.get(level, ("\x1b[37m", level.upper()))
+        header_parts = [
+            self._paint("\x1b[2m", ts),
+            self._paint(level_color, level_badge),
+        ]
+        if platform:
+            header_parts.append(self._paint("\x1b[35m", f"[{platform}]"))
+        event_text = self._paint("\x1b[1;97m", event)
+        if msg and msg != event:
+            event_text = f"{event_text}  ·  {self._paint('\x1b[36m', str(msg))}"
+        header_parts.append(event_text)
+
+        lines = [" ".join(header_parts)]
+        meta_parts: list[str] = []
+        for key, value in data.items():
+            if key in _META_FIELDS:
+                meta_parts.append(f"{key}={value}")
+                continue
+            if key in _ERROR_FIELDS:
+                k_text = self._paint("\x1b[31m", f"{key:<12}")
+                v_text = self._paint("\x1b[91m", str(value))
+            elif key == "hint":
+                k_text = self._paint("\x1b[33m", f"{key:<12}")
+                v_text = self._paint("\x1b[33m", str(value))
+            else:
+                k_text = self._paint("\x1b[36m", f"{key:<12}")
+                v_text = str(value)
+            lines.append(f"    {k_text} = {v_text}")
+        if meta_parts:
+            lines.append(f"    {self._paint('\x1b[2m', ' · '.join(meta_parts))}")
+        if stack:
+            lines.append(self._paint("\x1b[2m", str(stack)))
+        if exc:
+            lines.append(self._paint("\x1b[31m", str(exc)))
+        return "\n".join(lines)
+
+
 def _configure_once() -> None:
     """Cấu hình structlog từ thiết lập của tiến trình ở lần ghi log đầu tiên."""
     global _configured
@@ -340,7 +440,7 @@ def _configure_once() -> None:
     renderer = (
         structlog.processors.JSONRenderer(ensure_ascii=False)
         if as_json
-        else structlog.dev.ConsoleRenderer(colors=_use_colors(), pad_event_to=0, pad_level=False)
+        else _ColoredConsoleRenderer(colors=_use_colors())
     )
 
     structlog.configure(
@@ -354,7 +454,6 @@ def _configure_once() -> None:
             structlog.processors.StackInfoRenderer(),
             structlog.processors.dict_tracebacks if as_json else structlog.processors.format_exc_info,
             _telegram_processor,
-            *([] if as_json else [_inline_message_for_console]),
             renderer,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),

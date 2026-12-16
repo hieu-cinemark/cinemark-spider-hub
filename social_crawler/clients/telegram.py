@@ -27,7 +27,12 @@ def send_telegram_message(text: str) -> None:
     try:
         resp = httpx.post(
             TELEGRAM_API_URL.format(token=TELEGRAM_BOT_TOKEN),
-            json={"chat_id": TELEGRAM_CHAT_ID, "text": text[:4096]},
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": text[:4096],
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
             timeout=10,
         )
         if resp.status_code != 200:
