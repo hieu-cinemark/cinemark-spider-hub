@@ -34,6 +34,8 @@ from social_crawler.clients.kafka import RAW_COMMENTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache, enable_dedupe_cache
 from social_crawler.constants.threads import SEEN_COMMENTS_KEY
 from social_crawler.core.logger import get_logger
+from social_crawler.db.proxy_settings import SettingsUnavailable, get_proxy_settings
+from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.threads.auth.graphql_client import (
     CheckpointRequiredError,
@@ -60,6 +62,17 @@ logger = get_logger(__name__)
 # lượng kỳ vọng - nâng lên khi một chuỗi viral vẫn có reply_count khai báo >> số con đã thu.
 MAX_NESTED_FEEDS = 200
 MAX_NESTED_PAGES = 20
+
+
+def _nested_limits() -> tuple[int, int]:
+    """Đọc trần feed lồng / trang lồng từ proxy_settings (dashboard), fallback về hằng số mặc định nếu chưa có."""
+    try:
+        settings = get_proxy_settings()
+    except SettingsUnavailable:
+        return MAX_NESTED_FEEDS, MAX_NESTED_PAGES
+    feeds = settings.get("threads_nested_feeds", MAX_NESTED_FEEDS)
+    pages = settings.get("threads_nested_pages", MAX_NESTED_PAGES)
+    return max(0, int(feeds)), max(1, int(pages))
 
 
 class ThreadsCommentsSpider(scrapy.Spider):
@@ -130,6 +143,9 @@ class ThreadsCommentsSpider(scrapy.Spider):
             note_transient_error("threads", "network_error", self._cache)
             return
 
+        client.enforce_hourly_cap = True
+        max_nested_feeds, max_nested_pages = _nested_limits()
+
         total_count = 0
         root_pages = 0
         nested_feeds = 0
@@ -142,7 +158,7 @@ class ThreadsCommentsSpider(scrapy.Spider):
             while feeds:
                 feed_id, default_parent = feeds.popleft()
                 is_root = feed_id == self.post_id
-                max_pages = self.max_pages if is_root else MAX_NESTED_PAGES
+                max_pages = self.max_pages if is_root else max_nested_pages
                 cursor: str | None = None
                 page = 1
                 if not is_root:
@@ -154,6 +170,9 @@ class ThreadsCommentsSpider(scrapy.Spider):
                         response: dict[str, Any] = await asyncio.to_thread(
                             client.get_text_feed_replies, feed_id, self.count, cursor
                         )
+                    except RequestBudgetExceeded as exc:
+                        logger.info("request_budget_exhausted", error=exc, post_id=self.post_id, feed_id=feed_id)
+                        return
                     except SessionExpiredError as exc:
                         logger.error(
                             "session_expired",
@@ -219,7 +238,7 @@ class ThreadsCommentsSpider(scrapy.Spider):
                         yield ThreadsCommentItem(post_id=self.post_id, **reply)
 
                     for expand_id in replies_needing_expand(replies, child_counts):
-                        if expand_id in seen_feeds or nested_feeds + len(feeds) >= MAX_NESTED_FEEDS:
+                        if expand_id in seen_feeds or nested_feeds + len(feeds) >= max_nested_feeds:
                             continue
                         seen_feeds.add(expand_id)
                         feeds.append((expand_id, expand_id))

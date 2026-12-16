@@ -37,6 +37,7 @@ from social_crawler.constants.facebook import (
     RETRY_BACKOFF_JITTER_SECONDS,
     THROTTLE_REDIS_KEY_TMPL,
 )
+from social_crawler.spiders.common.comet_comments import CommentsMixin
 from social_crawler.spiders.common.comet_errors import (
     CheckpointRequiredError,
     NetworkError,
@@ -77,7 +78,7 @@ def complete_relay_providers(template: dict[str, Any]) -> dict[str, Any]:
     return {**RELAY_PROVIDER_ADDITIONS, **template}
 
 
-class FacebookGraphQLClient(CometGraphQLClient):
+class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
     """Client GraphQL Facebook không trình duyệt: phát lại request đã bootstrap qua curl_cffi với token/doc_id lưu
     trong Redis, kèm khoảng nghỉ ngẫu nhiên, thử lại có backoff, hạn mức request và phát hiện checkpoint/phiên hết
     hạn (kế thừa `CometGraphQLClient`). Các method nghiệp vụ: tìm kiếm, bình luận, reply, bảng tin Page, reels."""

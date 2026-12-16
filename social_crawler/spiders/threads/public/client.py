@@ -18,7 +18,12 @@ from typing import Any
 
 from curl_cffi import requests as cffi_requests
 
-from social_crawler.constants.threads import GRAPHQL_URL
+from social_crawler.constants.threads import (
+    GRAPHQL_URL,
+    PROFILE_DOC_ID,
+    PROFILE_FRIENDLY_NAME,
+    PROFILE_ROOT_FIELD,
+)
 
 SITE = "https://www.threads.com"
 APP_ID = "238260118697367"
@@ -67,9 +72,9 @@ PROVIDER_VALUES: dict[str, bool] = {
 
 QUERIES: dict[str, dict[str, Any]] = {
     # Hồ sơ theo username -> pk (id số) mà truy vấn tab cần.
-    "BarcelonaUsernameHovercardImplDirectQuery": {
-        "doc_id": "28097126603320603",
-        "root": "xdt_text_app_user_by_username",
+    PROFILE_FRIENDLY_NAME: {
+        "doc_id": PROFILE_DOC_ID,
+        "root": PROFILE_ROOT_FIELD,
         "providers": [
             "BarcelonaIsInternalUser",
             "BarcelonaIsLoggedIn",

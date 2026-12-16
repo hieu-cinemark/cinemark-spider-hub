@@ -29,7 +29,6 @@ from social_crawler.constants.threads import (
     ACTIVE_ACCOUNT_REDIS_KEY,
     ADAPTIVE_INTERVAL_MAX_SECONDS,
     CACHE_REDIS_KEY_TMPL,
-    COMMENTS_REDIS_KEY_TMPL,
     DEFAULT_ACCOUNT_KEY,
     GRAPHQL_URL,
     IG_APP_ID,
@@ -93,19 +92,6 @@ class ThreadsGraphQLClient(CometGraphQLClient):
     RETRY_BACKOFF_JITTER_SECONDS = RETRY_BACKOFF_JITTER_SECONDS
     THROTTLE_REDIS_KEY_TMPL = THROTTLE_REDIS_KEY_TMPL
     ADAPTIVE_INTERVAL_MAX_SECONDS = ADAPTIVE_INTERVAL_MAX_SECONDS
-    COMMENTS_REDIS_KEY_TMPL = COMMENTS_REDIS_KEY_TMPL
-    # Đã xác nhận với một request BarcelonaPostPageStrongIdDirectRepliesRefetchQuery thật bắt
-    # được - tên biến Relay của Threads khác với query comment của Facebook ở mọi biến này (xem
-    # mặc định của CometGraphQLClient, vốn là của Facebook).
-    COMMENTS_ID_KEY = "postID"
-    COMMENTS_CURSOR_KEY = "after"
-    COMMENTS_COUNT_KEY = "first"
-
-    def _comment_target_id(self, post_id: str) -> str:
-        """Khác feedback id base64 của Facebook, Threads định địa chỉ reply của một bài bằng id bài
-        dạng số thô, không mã hoá - đã xác nhận với cùng request thật bắt được như các tên biến ở
-        trên."""
-        return str(post_id)
 
     def _headers(self, friendly_name: str, lsd: str) -> dict[str, str | None]:
         headers = super()._headers(friendly_name, lsd)

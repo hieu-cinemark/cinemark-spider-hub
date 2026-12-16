@@ -34,7 +34,12 @@ from social_crawler.constants.threads import (
 )
 from social_crawler.core.logger import get_logger
 from social_crawler.runtime import pool
-from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
+from social_crawler.spiders.common.comet_errors import (
+    GraphQLDocumentError,
+    GraphQLResponseError,
+    GraphQLSchemaError,
+    RequestBudgetExceeded,
+)
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
 from social_crawler.spiders.common.post_log import log_crawled_post
@@ -112,11 +117,11 @@ class ThreadsSearchSpider(scrapy.Spider):
                 error=exc,
                 hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
             )
-            sys.exit(1)
+            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
         except RateLimitedError as exc:
             logger.error("rate_limited", telegram=True, error=exc)
             note_transient_error("threads", "rate_limited", self._cache)
-            sys.exit(1)
+            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
         except NetworkError as exc:
             logger.error(
                 "network_error",
@@ -141,15 +146,23 @@ class ThreadsSearchSpider(scrapy.Spider):
                 error=exc,
                 hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
             )
-            sys.exit(1)
+            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
         except CheckpointRequiredError as exc:
             # _run() đã tắt tài khoản và gửi cảnh báo Telegram (xem comet_graphql_client.py) - chỉ cần
             # dừng lượt crawl ở đây.
             logger.error("checkpoint_required", error=exc)
-            sys.exit(1)
+            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
         except RateLimitedError as exc:
             logger.error("rate_limited", telegram=True, error=exc)
             note_transient_error("threads", "rate_limited", self._cache)
+            sys.exit(pool.PROXY_EXHAUSTED_EXIT_CODE)
+        except (GraphQLDocumentError, GraphQLSchemaError, GraphQLResponseError) as exc:
+            logger.error(
+                "threads_graphql_error",
+                telegram=True,
+                error=exc,
+                hint=f'python -m social_crawler.spiders.threads.auth.bootstrap --query "{self.query}"',
+            )
             sys.exit(1)
         except NetworkError as exc:
             logger.error(
@@ -163,8 +176,7 @@ class ThreadsSearchSpider(scrapy.Spider):
             pool.abort_spider_for_network_error(exc)
         finally:
             await self._kafka.stop()
-
-        save_yield(self._cache, self.keyword_id, self._off_topic)
+            save_yield(self._cache, self.keyword_id, self._off_topic)
 
         logger.info(
             "crawl_finished",

@@ -37,6 +37,12 @@ from social_crawler.constants.threads import (
 from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE
 from social_crawler.core.logger import bind_run_id, get_logger
 from social_crawler.runtime import pool
+from social_crawler.spiders.common.comet_errors import (
+    GraphQLDocumentError,
+    GraphQLResponseError,
+    GraphQLSchemaError,
+    RequestBudgetExceeded,
+)
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.threads.auth.graphql_client import (
     CheckpointRequiredError,
@@ -86,6 +92,7 @@ def run(max_profiles: int = PROFILE_MAX_PER_RUN) -> int:
         note_transient_error("threads", "network_error", cache)
         return _network_exit_code(exc)
 
+    client.enforce_hourly_cap = True
     done = found = 0
     while done < max_profiles:
         handle = cache.spop(PROFILE_QUEUE_REDIS_KEY)
@@ -95,7 +102,20 @@ def run(max_profiles: int = PROFILE_MAX_PER_RUN) -> int:
             time.sleep(random.uniform(PROFILE_GAP_MIN_SECONDS, PROFILE_GAP_MAX_SECONDS))
         try:
             profile = client.fetch_profile(handle)
-        except (SessionExpiredError, CheckpointRequiredError, RateLimitedError, NetworkError, ProfileQueryError) as exc:
+        except RequestBudgetExceeded as exc:
+            cache.sadd(PROFILE_QUEUE_REDIS_KEY, handle)
+            logger.info("request_budget_exhausted", error=exc, handle=handle, done=done)
+            break
+        except (
+            SessionExpiredError,
+            CheckpointRequiredError,
+            RateLimitedError,
+            NetworkError,
+            ProfileQueryError,
+            GraphQLDocumentError,
+            GraphQLSchemaError,
+            GraphQLResponseError,
+        ) as exc:
             # Trả handle về hàng đợi trước khi dừng - lượt sau hỏi lại.
             cache.sadd(PROFILE_QUEUE_REDIS_KEY, handle)
             if isinstance(exc, RateLimitedError):
@@ -106,7 +126,7 @@ def run(max_profiles: int = PROFILE_MAX_PER_RUN) -> int:
                 logger.error("network_error", telegram=True, error=exc, handle=handle, hint=_NETWORK_HINT)
                 note_transient_error("threads", "network_error", cache)
                 return _network_exit_code(exc)
-            if isinstance(exc, ProfileQueryError):
+            if isinstance(exc, (ProfileQueryError, GraphQLDocumentError, GraphQLSchemaError, GraphQLResponseError)):
                 # Thường là PROFILE_DOC_ID đã hết hạn - mọi handle sau cũng sẽ hỏng y vậy.
                 logger.error("threads_profile_query_unexpected_response", telegram=True, error=exc, handle=handle)
                 return 1

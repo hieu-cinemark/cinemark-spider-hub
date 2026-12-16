@@ -43,7 +43,6 @@ from social_crawler.runtime import account_lease, pool, proxy_lease
 logger = get_logger(__name__)
 
 # Đã tách ra module riêng (17/11/2026) - import + re-export để `from ...comet_graphql_client import X` cũ chạy như cũ.
-from social_crawler.spiders.common.comet_comments import CommentsMixin
 from social_crawler.spiders.common.comet_errors import (
     LOGGED_OUT_ERROR_CODES,
     REJECTED_SESSION_REST_HOURS,
@@ -101,7 +100,7 @@ def is_search_recipe(cache: Any) -> bool:
     return "search" in str(cache.get("fb_api_req_friendly_name") or "").lower()
 
 
-class CometGraphQLClient(ThrottleMixin, CommentsMixin):
+class CometGraphQLClient(ThrottleMixin):
     """Do lớp con đặt - xem FacebookGraphQLClient/ThreadsGraphQLClient."""
 
     # (kết nối, đọc) giây. 15 giây cũ hay timeout giữa chừng qua proxy dân cư chậm - response tìm kiếm Facebook nặng
@@ -761,6 +760,39 @@ class CometGraphQLClient(ThrottleMixin, CommentsMixin):
                         f"Facebook keeps returning empty data for account {self._account!r} after resting"
                     )
                 raise GraphQLResponseError(f"Facebook returned an empty node for {friendly_name} twice")
+        elif isinstance(parsed, dict) and (parsed.get("errors") or parsed.get("error")):
+            from social_crawler.spiders.facebook.auth.http_refresh import classify_error, error_summary
+
+            kind = classify_error(parsed)
+            if kind == "schema":
+                logger.error(
+                    "graphql_schema_error",
+                    telegram=True,
+                    platform=self.PLATFORM,
+                    friendly_name=friendly_name,
+                    **error_summary(parsed),
+                )
+                raise GraphQLSchemaError(f"Variables changed for {friendly_name}; browser bootstrap is not a repair")
+            if kind == "doc_id":
+                logger.error(
+                    "graphql_doc_id_expired",
+                    telegram=True,
+                    platform=self.PLATFORM,
+                    friendly_name=friendly_name,
+                    doc_id=doc_id,
+                    **error_summary(parsed),
+                )
+                raise GraphQLDocumentError(f"Expired doc_id {doc_id!r} for {friendly_name}")
+            if kind and not parsed.get("data"):
+                logger.error(
+                    "graphql_error_unclassified",
+                    telegram=True,
+                    platform=self.PLATFORM,
+                    account=self._account,
+                    friendly_name=friendly_name,
+                    **error_summary(parsed),
+                )
+                raise GraphQLResponseError(f"GraphQL returned an error for {friendly_name}")
         self._persist_response_cookies()
         return parsed
 
