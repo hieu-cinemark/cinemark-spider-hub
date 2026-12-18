@@ -179,8 +179,8 @@ def test_rotating_exit_retries_new_ip_before_cooldown(monkeypatch):
 
 def test_static_exit_cools_down_at_once(monkeypatch):
     blocked = channel.ChannelResult(handle="kenh", status="blocked", error="HTTP 401")
-    calls, cache = _run_with(monkeypatch, False, [blocked])
+    calls, cache = _run_with(monkeypatch, False, [blocked, blocked, blocked])
     with pytest.raises(job.ThreadsChannelExitUnavailable):
         asyncio.run(job.run_threads_channel({"page_url": "https://www.threads.com/@kenh"}))
-    assert len(calls) == 1
+    assert len(calls) == 3
     assert cache.get(job.COOLDOWN_KEY_TMPL.format(exit="proxy29"))

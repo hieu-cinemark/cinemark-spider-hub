@@ -174,10 +174,6 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
     except TypeError, ValueError:
         raise CrawlJobFailed("threads_channel requires since_days > 0 and max_pages >= 0") from None
     cache = RedisCache()
-    chosen = await asyncio.to_thread(pick_exit, cache)
-    if chosen is None:
-        raise ThreadsChannelExitUnavailable("no Threads channel exit available")
-    exit_name, proxy_url, rotating = chosen
     run_id = request.get("run_id")
     running_key = RUNNING_KEY_TMPL.format(slot=slot)
     cache.set(
@@ -201,26 +197,38 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
             return False
         return True
 
+    exit_name = ""
+    result = None
     try:
-        for attempt in range(1 + (cfg_rotating_retries() if rotating else 0)):
-            result = await asyncio.to_thread(
-                fetch_channel,
-                handle,
-                proxy_url,
-                since_ts=int(time.time()) - since_days * 86400,
-                max_pages=max_pages,
-                request_interval=cfg_request_interval(),
-                on_batch=on_batch,
-                should_stop=lambda: is_platform_draining("threads") or cancel_requested(run_id=run_id),
-            )
-            # Proxy xoay: bị chặn ngay trang đầu thường chỉ là IP xấu của lượt này - gọi lại là ra IP khác.
-            if not (rotating and result.status == "blocked" and not result.pages):
+        for _ in range(3):
+            chosen = await asyncio.to_thread(pick_exit, cache)
+            if chosen is None:
+                raise ThreadsChannelExitUnavailable("no Threads channel exit available")
+            exit_name, proxy_url, rotating = chosen
+            for attempt in range(1 + (cfg_rotating_retries() if rotating else 0)):
+                result = await asyncio.to_thread(
+                    fetch_channel,
+                    handle,
+                    proxy_url,
+                    since_ts=int(time.time()) - since_days * 86400,
+                    max_pages=max_pages,
+                    request_interval=cfg_request_interval(),
+                    on_batch=on_batch,
+                    should_stop=lambda: is_platform_draining("threads") or cancel_requested(run_id=run_id),
+                )
+                # Proxy xoay: bị chặn ngay trang đầu thường chỉ là IP xấu của lượt này - gọi lại là ra IP khác.
+                if not (rotating and result.status == "blocked" and not result.pages):
+                    break
+                logger.info("threads_channel_rotating_retry", exit=exit_name, attempt=attempt + 1, error=result.error)
+            if not (result.status == "blocked" and not result.pages):
                 break
-            logger.info("threads_channel_rotating_retry", exit=exit_name, attempt=attempt + 1, error=result.error)
+            cache.set(COOLDOWN_KEY_TMPL.format(exit=exit_name), 1, ttl_seconds=cfg_cooldown_minutes() * 60)
+            logger.warning("threads_channel_exit_blocked", exit=exit_name, error=result.error, telegram=True)
     finally:
         await kafka.stop()
         cache.delete(running_key)
 
+    assert result is not None
     if result.profile:
         cache.set(PROFILE_KEY_TMPL.format(handle=handle), result.profile, ttl_seconds=PROFILE_TTL_SECONDS)
     cache.set(
@@ -247,9 +255,10 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
         followers=result.followers,
     )
     if result.status == "blocked":
-        cache.set(COOLDOWN_KEY_TMPL.format(exit=exit_name), 1, ttl_seconds=cfg_cooldown_minutes() * 60)
-        logger.warning("threads_channel_exit_blocked", exit=exit_name, error=result.error, telegram=True)
-        if not result.pages:
+        if result.pages:
+            cache.set(COOLDOWN_KEY_TMPL.format(exit=exit_name), 1, ttl_seconds=cfg_cooldown_minutes() * 60)
+            logger.warning("threads_channel_exit_blocked", exit=exit_name, error=result.error, telegram=True)
+        else:
             raise ThreadsChannelExitUnavailable(result.error or "blocked")
     elif result.status == "not_found":
         raise CrawlJobFailed(f"Threads channel not found: @{handle}")
