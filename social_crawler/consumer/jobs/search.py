@@ -28,6 +28,7 @@ from social_crawler.consumer.common import (
 )
 from social_crawler.consumer.process import run_subprocess
 from social_crawler.consumer.sessions import ensure_facebook_session, ensure_threads_session
+from social_crawler.core.vn_time import vn_today
 from social_crawler.runtime import deep_cursor, lanes, search_budget
 
 DEFAULT_SWEEP_DAYS = 60  # khoảng 2 tháng
@@ -123,16 +124,16 @@ def _sweep_days_for(request: dict[str, Any]) -> int:
         start, end = date.fromisoformat(start_raw), date.fromisoformat(end_raw)
         return max((end - start).days + 1, 1)
     if start_raw:
-        return max((date.today() - date.fromisoformat(start_raw)).days + 1, 1)  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+        return max((vn_today() - date.fromisoformat(start_raw)).days + 1, 1)
     keyword_id = str(request.get("keyword_id") or "")
     if not keyword_id or DAILY_SWEEP_DAYS <= 0 or DAILY_SWEEP_DAYS >= DEFAULT_SWEEP_DAYS:
         return DEFAULT_SWEEP_DAYS
-    full_turn = (date.today().toordinal() + zlib.crc32(keyword_id.encode())) % FULL_SWEEP_EVERY_DAYS == 0  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+    full_turn = (vn_today().toordinal() + zlib.crc32(keyword_id.encode())) % FULL_SWEEP_EVERY_DAYS == 0
     return DEFAULT_SWEEP_DAYS if full_turn else DAILY_SWEEP_DAYS
 
 
 def tiktok_hashtag_from_text(text: str) -> str:
-    """"Bò Sữa Bay" -> "bosuabay": bỏ dấu (đ -> d), bỏ ký tự không phải chữ/số, chữ thường - đúng dạng hashtag TikTok.
+    """ "Bò Sữa Bay" -> "bosuabay": bỏ dấu (đ -> d), bỏ ký tự không phải chữ/số, chữ thường - đúng dạng hashtag TikTok.
 
     Args:
         text: Văn bản đầu vào.

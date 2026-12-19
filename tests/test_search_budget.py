@@ -1,6 +1,7 @@
 """services.search_budget: hạn mức request Facebook mỗi tài khoản mỗi ngày."""
 
 from social_crawler.constants.facebook import ACTIVE_ACCOUNT_REDIS_KEY
+from social_crawler.core.vn_time import VN_TZ
 from social_crawler.runtime import search_budget
 from tests.support import cfg
 
@@ -66,7 +67,7 @@ def test_budget_split_by_period(monkeypatch):
     cfg("fb_daily_request_cap", 500)
     cfg("fb_budget_periods", ["05:30", "12:00", "18:00"])
     cfg("fb_fresh_share", 0)  # chia theo buổi chỉ còn khi không chia theo phần
-    at = lambda hm: datetime(2026, 10, 25, int(hm[:2]), int(hm[3:]), tzinfo=search_budget._VN)
+    at = lambda hm: datetime(2026, 10, 25, int(hm[:2]), int(hm[3:]), tzinfo=VN_TZ)
     assert search_budget.allowed_now(at("06:00")) == 167
     assert search_budget.allowed_now(at("12:30")) == 334
     assert search_budget.allowed_now(at("19:00")) == 500

@@ -8,7 +8,6 @@ import random
 import time
 from datetime import datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from aiokafka import AIOKafkaConsumer
 
@@ -22,6 +21,7 @@ from social_crawler.consumer.common import (
     crawl_job_key,
     logger,
 )
+from social_crawler.core.vn_time import vn_now
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lanes, pool, search_budget
 from social_crawler.runtime.task_queue import finish_task, is_platform_draining
@@ -49,7 +49,6 @@ def quiet_hours() -> str:
 
 
 QUIET_PLATFORMS = META_PLATFORMS
-_VN = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def quiet_seconds_left(platform: str, now: datetime | None = None) -> float:
@@ -62,7 +61,7 @@ def quiet_seconds_left(platform: str, now: datetime | None = None) -> float:
     window = quiet_hours() if platform in QUIET_PLATFORMS else ""
     if "-" not in window:
         return 0.0
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     start_s, end_s = (part.strip() for part in window.split("-", 1))
     start = now.replace(hour=int(start_s[:2]), minute=int(start_s[3:5]), second=0, microsecond=0)
     end = now.replace(hour=int(end_s[:2]), minute=int(end_s[3:5]), second=0, microsecond=0)

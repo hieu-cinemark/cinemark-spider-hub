@@ -24,11 +24,10 @@ import contextvars
 import os
 import random
 import socket
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
+from social_crawler.core.vn_time import vn_now
 from social_crawler.db.accounts import get_accounts, get_accounts_by_check_status
 from social_crawler.runtime import account_lease, session_owner
 from social_crawler.spiders.facebook.auth.accounts import account_key as fb_account_key
@@ -42,7 +41,6 @@ LANES = max(1, int(os.getenv("FACEBOOK_LANES", "2")))
 # lane Facebook ở trên.
 # Số lane chuyền cho tiến trình con cào (consumer/process.py) để spider biết mình chạy ở lane nào.
 WORKER_LANE_ENV = "CRAWL_WORKER_LANE"
-_VN = ZoneInfo("Asia/Ho_Chi_Minh")
 INSTANCE_ID = os.getenv("CRAWLER_INSTANCE_ID") or socket.gethostname()
 _LANE_KEY = "facebook:lane:{instance}:{lane}:account"
 _LOCK_KEY = "facebook:lane_lock:{account}"
@@ -112,7 +110,7 @@ def worker_lane() -> int | None:
 def _ttl_seconds() -> int:
     from social_crawler.runtime.search_budget import next_rest_end
 
-    now = datetime.now(_VN)
+    now = vn_now()
     return max(60, int((next_rest_end(now) - now).total_seconds()))
 
 
@@ -237,7 +235,7 @@ def lane_account(lane: int, cache: RedisCache | None = None, share: str | None =
     # Không có tài khoản: job crawl của làn tự bỏ qua (CrawlJobSkipped), job khác (nuôi, kiểm tra cookie) vẫn chạy - trước
     # 25/10/2026 làn dừng hẳn việc nhận message, chặn luôn job nuôi tài khoản mới: không ai nuôi thì không có tài khoản
     # nào dùng được, kẹt vòng tròn. Báo một lần mỗi ngày.
-    if cache.set_nx(f"facebook:lane_no_account_alerted:{datetime.now(_VN).date().isoformat()}", lane, 2 * 86400):
+    if cache.set_nx(f"facebook:lane_no_account_alerted:{vn_now().date().isoformat()}", lane, 2 * 86400):
         logger.info(
             "facebook_lane_no_account",
             telegram=True,

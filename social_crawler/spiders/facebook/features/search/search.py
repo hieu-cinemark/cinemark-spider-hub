@@ -64,6 +64,7 @@ from social_crawler.constants.facebook import (
     SWEEP_DAILY_RECENT_DAYS,
 )
 from social_crawler.core.logger import get_logger
+from social_crawler.core.vn_time import vn_today
 from social_crawler.runtime import deep_cursor
 from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
@@ -101,7 +102,7 @@ def auto_window_days(sweep_days: int) -> int:
 def date_windows(sweep_days: int, window_days: int, anchor: date, daily_days: int = 0) -> Iterator[tuple[date, date]]:
     """Yield các khoảng ngày (start, end) phủ `sweep_days` ngày kết thúc ở `anchor` (tính cả
     anchor), khoảng mới nhất trước, mỗi khoảng rộng tối đa `window_days`. Dùng để quét vượt
-    giới hạn kết quả mỗi query của Facebook - xem docstring module. `anchor` là `date.today()`
+    giới hạn kết quả mỗi query của Facebook - xem docstring module. `anchor` là `vn_today()`
     cho lượt quét mặc định "N ngày gần nhất", hoặc một end_date trong quá khứ do chỗ gọi chọn
     - các khoảng luôn rơi đúng vào khoảng lịch thật thay vì đếm lùi từ hôm nay bất kể end_date
     được chọn là gì. `daily_days` ngày mới nhất mỗi ngày là một khoảng riêng (SWEEP_DAILY_RECENT_DAYS)."""
@@ -239,7 +240,7 @@ class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
         # về) cùng token chết/giới hạn rate ở mọi khoảng còn lại.
         try:
             if self.sweep_days > 0:
-                anchor = self.end_date or date.today()  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+                anchor = self.end_date or vn_today()
                 windows = list(date_windows(self.sweep_days, self.sweep_window_days, anchor, self.sweep_daily_days))
                 logger.info(
                     "sweep_enabled",

@@ -285,7 +285,7 @@ def test_queue_hold_reason(monkeypatch):
         public, "get_setting", lambda key: {"public_comments_daily_cap": 2, "public_comments_proxy_id": 10}[key]
     )
     scope = "facebook:public_comments:proxy:10"
-    day = public.datetime.now(public.UTC).date().isoformat()
+    day = public.vn_day_key()
     assert public.queue_hold_reason(Cache(), 10) is None
     assert public.queue_hold_reason(Cache({f"{scope}:requests:{day}": 1}), 10) is None
     assert public.queue_hold_reason(Cache({f"{scope}:requests:{day}": 2}), 10) == "daily_budget"

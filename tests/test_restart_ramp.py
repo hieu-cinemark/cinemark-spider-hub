@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from social_crawler.core.vn_time import VN_TZ
 from social_crawler.runtime import search_budget as budget
 from tests.support import cfg
 
-DAY1 = datetime(2026, 11, 10, 9, 0, tzinfo=budget._VN)
+DAY1 = datetime(2026, 11, 10, 9, 0, tzinfo=VN_TZ)
 
 
 class Cache:

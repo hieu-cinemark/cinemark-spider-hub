@@ -24,6 +24,7 @@ from typing import Any
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
+from social_crawler.core.vn_time import vn_today
 
 logger = get_logger(__name__)
 
@@ -69,7 +70,7 @@ def next_job(
 ) -> dict[str, Any] | None:
     """Việc kế tiếp của từ khoá: {"kind": "resweep"|"backfill", "start": date, "end": date} hoặc None (hết việc)."""
     cache = cache or RedisCache()
-    today = today or date.today()  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+    today = today or vn_today()
     state = _load(cache, keyword_id)
     if resweep_due(state, keyword_id, today):
         return {"kind": "resweep", "start": today - timedelta(days=RESWEEP_DAYS - 1), "end": today}
@@ -93,7 +94,7 @@ def window_done(
     không có bài khớp, đánh dấu đào xong khi chạm sàn / hết bài."""
     cache = cache or RedisCache()
     state = _load(cache, keyword_id)
-    floor = floor_for(released_at, date.today())  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+    floor = floor_for(released_at, vn_today())
     oldest = date.fromisoformat(state["oldest"]) if state.get("oldest") else None
     if oldest is None or start < oldest:
         state["oldest"] = start.isoformat()
@@ -109,5 +110,5 @@ def window_done(
 def resweep_done(keyword_id: str, today: date | None = None, cache: RedisCache | None = None) -> None:
     cache = cache or RedisCache()
     state = _load(cache, keyword_id)
-    state["resweep"] = (today or date.today()).isoformat()  # noqa: DTZ011 - ngày theo giờ của máy chạy (VPS đặt múi giờ VN)
+    state["resweep"] = (today or vn_today()).isoformat()
     _save(cache, keyword_id, state)

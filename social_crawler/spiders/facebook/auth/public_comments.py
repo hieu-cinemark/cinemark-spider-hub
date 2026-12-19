@@ -13,7 +13,6 @@ import os
 import re
 import time
 import uuid
-from datetime import UTC, datetime
 
 import requests
 from curl_cffi import requests as cffi_requests
@@ -21,6 +20,7 @@ from curl_cffi import requests as cffi_requests
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.facebook import GRAPHQL_URL
 from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
+from social_crawler.core.vn_time import vn_day_key
 from social_crawler.db.proxy_settings import SettingsUnavailable, get_setting
 from social_crawler.spiders.common.comet_parse import parse_graphql_response
 from social_crawler.spiders.facebook.auth.http_refresh import public_proxy
@@ -267,7 +267,7 @@ def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
     scope = f"facebook:public_comments:proxy:{proxy_id}"
     if cache.get(f"{scope}:cooldown"):
         return "cooldown"
-    day = datetime.now(UTC).date().isoformat()
+    day = vn_day_key()
     if int(cache.get(f"{scope}:requests:{day}") or 0) >= int(get_setting("public_comments_daily_cap")):
         return "daily_budget"
     return None
@@ -331,7 +331,7 @@ class PublicCommentsClient:
                 raise PublicAccessUnavailable("Public proxy is in cooldown; no proxy rotation or account fallback")
             if self.requests >= self.max_requests:
                 raise PublicCommentsError("Public job request budget exhausted before completion")
-            day = datetime.now(UTC).date().isoformat()
+            day = vn_day_key()
             used = self.cache.next_counter(f"{scope}:requests:{day}", 0, 2 * 86400)
             if used > self.daily_cap:
                 raise PublicCommentsError("Public proxy daily budget exhausted before completion")

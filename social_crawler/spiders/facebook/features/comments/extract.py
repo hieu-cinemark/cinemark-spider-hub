@@ -162,14 +162,14 @@ def extract_comment(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _format_date(timestamp: int | None) -> str | None:
-    """Định dạng ngày.
+    """Định dạng ngày thành ISO UTC có hậu tố múi giờ (+00:00).
 
     Args:
         timestamp: Mốc thời gian của dữ liệu.
     """
     if timestamp is None:
         return None
-    return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.fromtimestamp(timestamp, tz=UTC).isoformat()
 
 
 def _find_reactors_count(node: dict[str, Any]) -> int | None:

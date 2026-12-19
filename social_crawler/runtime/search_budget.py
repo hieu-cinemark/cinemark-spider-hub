@@ -13,11 +13,11 @@ from __future__ import annotations
 import math
 import time
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.facebook import ACTIVE_ACCOUNT_REDIS_KEY
 from social_crawler.core.logger import get_logger
+from social_crawler.core.vn_time import vn_now
 from social_crawler.db.accounts import get_accounts, rest_account_until
 from social_crawler.db.proxy_settings import get_setting
 
@@ -97,7 +97,6 @@ def cfg_restart_idle_days() -> int:
 # sống lâu quan trọng hơn chạy hết tốc độ). DAILY_CAP=0 tắt hạn mức ngày, phần fresh/deep và RAMP (28-31/10 từng tắt; khi
 # đó chỉ tài khoản mới còn trần NEW_ACCOUNT_DAILY_CAP).
 HARD_CAP_FACTOR = 1.2
-_VN = ZoneInfo("Asia/Ho_Chi_Minh")
 _TTL_SECONDS = 2 * 86400
 # Chia hạn mức theo buổi (24/10/2026): tới đầu buổi thứ k (trong n buổi) mỗi tài khoản chỉ được dùng k/n DAILY_CAP. Trước
 # đó hai làn đốt hết hạn mức của mọi tài khoản ngay sau 05:30, lượt chiều/tối (giờ bài đăng nhiều nhất là 19-21h) không còn
@@ -225,7 +224,7 @@ def ramp_factor(account: str | None, cache: RedisCache | None = None, now: datet
     if not account:
         return 1.0
     cache = cache or RedisCache()
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     factor = _new_account_factor(account, cache, now)
     cap = restart_daily_cap(account, cache, now.date()) if cfg_daily_cap() > 0 else None
     return min(factor, cap / cfg_daily_cap()) if cap else factor
@@ -274,7 +273,7 @@ def _incr(cache: RedisCache, key: str, ttl: int) -> int:
 def count_request(account: str, cache: RedisCache | None = None, share: str | None = None) -> int:
     """+1 request cho tài khoản hôm nay (giờ VN) - tổng, phần `share` nếu có, và giờ hiện tại; trả tổng đã dùng."""
     cache = cache or RedisCache()
-    now = datetime.now(_VN)
+    now = vn_now()
     count = _incr(cache, _key(account, now), _TTL_SECONDS)
     if cfg_ramp() and count == 1:
         _note_first_crawl_day(account, cache, now)
@@ -295,7 +294,7 @@ def count_hour_request(platform: str, account: str, cache: RedisCache | None = N
         account: Tài khoản dùng cho thao tác.
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
     """
-    return _incr(cache or RedisCache(), _hour_key(platform, account, datetime.now(_VN)), _HOUR_TTL_SECONDS)
+    return _incr(cache or RedisCache(), _hour_key(platform, account, vn_now()), _HOUR_TTL_SECONDS)
 
 
 def _read_int(cache: RedisCache, key: str) -> int:
@@ -307,11 +306,11 @@ def _read_int(cache: RedisCache, key: str) -> int:
 
 
 def used_share(account: str, share: str, cache: RedisCache | None = None, now: datetime | None = None) -> int:
-    return _read_int(cache or RedisCache(), _share_key(account, share, now or datetime.now(_VN)))
+    return _read_int(cache or RedisCache(), _share_key(account, share, now or vn_now()))
 
 
 def used_this_hour(platform: str, account: str, cache: RedisCache | None = None, now: datetime | None = None) -> int:
-    return _read_int(cache or RedisCache(), _hour_key(platform, account, now or datetime.now(_VN)))
+    return _read_int(cache or RedisCache(), _hour_key(platform, account, now or vn_now()))
 
 
 def share_hard_cap(share: str) -> int:
@@ -328,7 +327,7 @@ def hourly_hard_cap(platform: str) -> int:
 
 
 def seconds_to_next_hour(now: datetime | None = None) -> float:
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     return ((now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0) - now).total_seconds()
 
 
@@ -362,7 +361,7 @@ def allowed_now(now: datetime | None = None) -> int:
     """
     if cfg_daily_cap() <= 0 or not cfg_periods() or cfg_fresh_share() > 0:
         return cfg_daily_cap()
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     started = sum(1 for start in _period_starts(now) if start <= now) or len(
         cfg_periods()
     )  # trước buổi đầu: giờ yên lặng
@@ -395,7 +394,7 @@ def used_today(account: str, cache: RedisCache | None = None, now: datetime | No
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
         now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
     """
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     try:
         return int((cache or RedisCache()).get(_key(account, now)) or 0)
     except TypeError, ValueError:
@@ -414,7 +413,7 @@ def ensure_budget(cache: RedisCache | None = None, account: str | None = None) -
     if cfg_daily_cap() <= 0:
         return _ensure_new_account_budget(cache or RedisCache(), account)
     cache = cache or RedisCache()
-    now = datetime.now(_VN)
+    now = vn_now()
     allowed = allowed_now(now)
     if account:
         used = used_today(account, cache, now)
@@ -457,7 +456,7 @@ def _ensure_new_account_budget(cache: RedisCache, account: str | None) -> bool:
     target = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY)
     if not target:
         return True
-    now = datetime.now(_VN)
+    now = vn_now()
     cap = new_account_cap(str(target), cache, now)
     used = used_today(str(target), cache, now)
     if not cap or used < cap:
@@ -481,7 +480,7 @@ def share_allowed_now(share: str, now: datetime | None = None) -> int:
     periods = cfg_fresh_periods() if share == "fresh" else cfg_deep_periods()
     if cfg_daily_cap() <= 0 or not periods:
         return cap
-    now = now or datetime.now(_VN)
+    now = now or vn_now()
     starts = [now.replace(hour=int(p[:2]), minute=int(p[3:5]), second=0, microsecond=0) for p in periods]
     started = sum(1 for start in starts if start <= now)
     return -(-cap * started // len(periods))

@@ -17,7 +17,7 @@ class _FixedDate(date):
 
 def test_full_sweep_once_a_week_per_keyword(monkeypatch) -> None:
     """Chế độ quét ngắn hằng ngày (FACEBOOK_DAILY_SWEEP_DAYS=4) - không còn là mặc định từ 28/10/2026."""
-    monkeypatch.setattr(crc, "date", _FixedDate)
+    monkeypatch.setattr(crc, "vn_today", lambda: _FixedDate.current)
     monkeypatch.setattr(crc, "DAILY_SWEEP_DAYS", 4)
     for keyword_id in ("kw_a", "kw_b", "kw_c"):
         days = []

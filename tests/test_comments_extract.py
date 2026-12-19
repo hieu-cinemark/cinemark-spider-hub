@@ -34,7 +34,7 @@ def test_comment_fields_are_populated(comments):
     comment = next(c for c in comments if c["legacy_comment_id"] == "928856216291273")
     assert comment["comment_id"] == "Y29tbWVudDoxMjIxOTc1Mzk5OTI4NDI2NzRfOTI4ODU2MjE2MjkxMjcz"
     assert comment["message"] == "Cần lắm có ngay cintour trong ninh bình luôn ạ🥰"
-    assert comment["date"] == "2026-08-18 12:40:51"
+    assert comment["date"] == "2026-08-18T12:40:51+00:00"
     assert comment["timestamp"] == 1787056851
     assert comment["author_name"] == "Linh Linh"
     assert comment["author_id"] == "61581568353073"

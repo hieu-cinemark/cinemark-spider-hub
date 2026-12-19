@@ -73,7 +73,7 @@ from social_crawler.accounts.nurture_page import (
     session_alive,
     visit_posts,
 )
-from social_crawler.accounts.nurture_quota import already_nurtured_today, mark_nurtured_today, vn_today
+from social_crawler.accounts.nurture_quota import already_nurtured_today, mark_nurtured_today
 from social_crawler.accounts.nurture_support import (
     POOL_LIMIT_DEFAULT,
     NurtureProxyUnavailable,
@@ -85,6 +85,7 @@ from social_crawler.accounts.nurture_support import (
     was_warned,
 )
 from social_crawler.accounts.nurture_tiktok import nurture_one_tiktok
+from social_crawler.core.vn_time import vn_day_key
 
 
 def nurture_one(
@@ -212,7 +213,7 @@ def nurture_one(
         if proxy_row is not None:
             pool.release_proxy(proxy_row, success=True)
         mark_nurtured_today(redis_cache, platform, account_key)
-        days = record_nurture_day(platform, account["id"], vn_today(), redis_cache)
+        days = record_nurture_day(platform, account["id"], vn_day_key(), redis_cache)
         logger.info(
             "nurture_ok",
             nurture_days=days,
@@ -272,7 +273,7 @@ def _iter_jobs(
                 continue
             if respect_quota and already_nurtured_today(redis_cache, platform, key, warming=account["id"] in warming):
                 skipped_quota += 1
-                logger.info("nurture_skipped_quota", platform=platform, account=key, day=vn_today())
+                logger.info("nurture_skipped_quota", platform=platform, account=key, day=vn_day_key())
                 continue
             candidates.append((platform, account))
         random.shuffle(candidates)
@@ -281,7 +282,7 @@ def _iter_jobs(
             candidates = candidates[:limit]
         jobs.extend(candidates)
     if skipped_quota:
-        logger.info("nurture_quota_skipped_total", skipped=skipped_quota, day=vn_today())
+        logger.info("nurture_quota_skipped_total", skipped=skipped_quota, day=vn_day_key())
     return jobs
 
 
@@ -353,7 +354,7 @@ def main() -> int:
         respect_quota=not args.force,
     )
     if not jobs:
-        logger.info("nurture_no_accounts", platform=args.platform, account=args.account, day=vn_today())
+        logger.info("nurture_no_accounts", platform=args.platform, account=args.account, day=vn_day_key())
         return 0
 
     start_lo = max(0, min(args.start_delay_min, args.start_delay_max))

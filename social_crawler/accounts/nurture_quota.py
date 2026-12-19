@@ -5,23 +5,17 @@ Tách từ nurture.py (17/11/2026); nurture.py vẫn re-export mọi tên.
 
 from __future__ import annotations
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
+from social_crawler.core.vn_time import vn_day_key, vn_now
 
 logger = get_logger(__name__)
 
 
-def vn_today() -> str:
-    return datetime.now(_VN_TZ).date().isoformat()
-
-
 def _quota_key(platform: str, account_key: str, half_day: bool = False) -> str:
-    key = f"nurture_day:{platform}:{account_key}:{vn_today()}"
+    key = f"nurture_day:{platform}:{account_key}:{vn_day_key()}"
     if half_day:
-        key += ":am" if datetime.now(_VN_TZ).hour < 12 else ":pm"
+        key += ":am" if vn_now().hour < 12 else ":pm"
     return key
 
 
@@ -55,6 +49,5 @@ def mark_nurtured_today(redis_cache: RedisCache, platform: str, account_key: str
 # Ngày theo lịch Việt Nam - múi giờ của người vận hành. Mỗi tài khoản một lần làm ấm thành
 # công mỗi ngày; bấm lần hai trên dashboard trong cùng ngày thì bỏ qua thay vì lướt lại cả
 # pool.
-_VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 _QUOTA_TTL_SECONDS = 40 * 3600
