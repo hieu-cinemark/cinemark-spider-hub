@@ -27,7 +27,11 @@ def test_telegram_uses_httpx_with_truncated_message(monkeypatch):
     monkeypatch.setattr(httpx, "post", post)
     telegram.send_telegram_message("a" * 4100)
     assert calls == [
-        ("https://api.telegram.org/botfixture-token/sendMessage", {"chat_id": "fixture-chat", "text": "a" * 4096}, 10),
+        (
+            "https://api.telegram.org/botfixture-token/sendMessage",
+            {"chat_id": "fixture-chat", "text": "a" * 4096, "parse_mode": "HTML", "disable_web_page_preview": True},
+            10,
+        ),
     ]
 
 
