@@ -43,6 +43,7 @@ FEATURE_KEYS = {
     "search": fb.CACHE_REDIS_KEY_TMPL,
     "comments": fb.COMMENTS_REDIS_KEY_TMPL,
     "replies": fb.REPLIES_REDIS_KEY_TMPL,
+    "page_feed": fb.PAGE_FEED_REDIS_KEY_TMPL,
 }
 
 
@@ -165,6 +166,7 @@ def templates():
         "comments": gql.CommentsListComponentsPaginationQueryGraphQL,
         "replies": gql.Depth1CommentsListPaginationQueryGraphQL,
         "depth2": gql.Depth2CommentsListPaginationQueryGraphQL,
+        "page_feed": gql.ProfileCometTimelineFeedRefetchQueryGraphQL,
     }
 
 

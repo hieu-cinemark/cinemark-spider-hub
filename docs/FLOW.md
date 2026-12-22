@@ -7,7 +7,8 @@
 ```
                 cinemark-api (scheduler / dashboard)
                       |  Kafka "crawl_requests"          Redis: crawl_priority:<nền tảng>, crawl_idle:facebook,
-                      |  (message có "type", "keyword"…)        crawl_public_pages:{facebook,threads}, crawl_youtube:{search,comments}
+                      |  (message có "type", "keyword"…)        crawl_public_pages:{facebook,threads}, crawl_youtube:{search,comments},
+                      |                                          crawl_local:facebook (page_feed chuyển cho Mac)
                       v
       social_crawler/consumer/main.py  ->  loop.py  (mỗi nền tảng một vòng + các worker Redis)
                       |

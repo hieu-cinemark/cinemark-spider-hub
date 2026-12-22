@@ -38,6 +38,8 @@ thật, không ngủ theo thời gian nghỉ thật - test nào cần thì tự 
 | `test_login_safety.py` | Review đăng nhập 02/11/2026: Facebook/Threads không tự chọn đường mạng khác, một tài khoản một thao tác, mọi đường xác thực dùng cùng trình duyệt, task nền không đăng nhập vào tài khoản đang nghỉ, mỗi POST thật đều bị đếm. |
 | `test_no_real_telegram.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
 | `test_open_account_browser.py` | Script mở Chrome nuôi tay: đúng hồ sơ, đúng proxy, không mở hai tài khoản cùng IP. |
+| `test_page_feed_local_only.py` | page_feed chỉ chạy trên Mac: máy không có cờ chuyển job sang crawl_local:facebook, máy có cờ chạy thẳng và xả hàng đợi, không mất job. |
+| `test_page_feed_time_filter.py` | graphql_client.page_feed: lọc bài theo ngày bằng afterTime/beforeTime; công thức dựng được từ mẫu thư viện. |
 | `test_post_log.py` | social_crawler/spiders/common/post_log.py - một dòng log cho mỗi bài crawl được. |
 | `test_post_metrics.py` | Job post_metrics: đọc đúng số của bài (kể cả trang reel lẫn reel gợi ý), phân loại bị chặn, cooldown proxy và rơi về page_feed cho bài không lấy được số. |
 | `test_priority_lane.py` | consumer.queues: làn ưu tiên Redis là hàng đợi tin cậy - job dở được trả lại khi khởi động, cạn proxy thì xếp lại. |

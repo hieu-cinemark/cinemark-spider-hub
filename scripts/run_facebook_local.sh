@@ -33,6 +33,8 @@ kill -0 "$TUNNEL_PID" 2>/dev/null || { echo "Không mở được tunnel SSH"; e
 export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 export REDIS_HOST=localhost REDIS_PORT="$REDIS_LOCAL_PORT"
 export CRAWLER_PLATFORMS=facebook
+# Chỉ Mac chạy job page_feed (cào bảng tin trang bằng tài khoản); VPS chuyển job đó sang Redis crawl_local:facebook.
+export FACEBOOK_PAGE_FEED_LOCAL=1
 export CONSUMER_LOG_FILE="${CONSUMER_LOG_FILE:-consumer-facebook-local.log}"
 
 .venv/bin/python -m scripts.check_facebook_local

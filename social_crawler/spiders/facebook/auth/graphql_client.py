@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+import time
 import uuid
 from datetime import date
 from typing import Any
@@ -31,6 +33,7 @@ from social_crawler.constants.facebook import (
     LONG_PAUSE_MIN_SECONDS,
     MAX_RETRIES,
     MIN_REQUEST_INTERVAL_SECONDS,
+    PAGE_FEED_REDIS_KEY_TMPL,
     REPLIES_REDIS_KEY_TMPL,
     REQUEST_INTERVAL_JITTER_SECONDS,
     RETRY_BACKOFF_BASE_SECONDS,
@@ -73,6 +76,10 @@ RELAY_PROVIDER_ADDITIONS: dict[str, Any] = {
 }
 
 
+# Query bảng tin duy nhất đã biết nhận afterTime/beforeTime (lọc bài theo ngày phía Facebook).
+PAGE_FEED_TIME_FILTER_QUERY = "ProfileCometTimelineFeedRefetchQuery"
+
+
 def complete_relay_providers(template: dict[str, Any]) -> dict[str, Any]:
     """Bản mẫu kèm các cờ relay provider còn thiếu (không sửa bản gốc, không đè cờ đã có)."""
     return {**RELAY_PROVIDER_ADDITIONS, **template}
@@ -81,7 +88,7 @@ def complete_relay_providers(template: dict[str, Any]) -> dict[str, Any]:
 class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
     """Client GraphQL Facebook không trình duyệt: phát lại request đã bootstrap qua curl_cffi với token/doc_id lưu
     trong Redis, kèm khoảng nghỉ ngẫu nhiên, thử lại có backoff, hạn mức request và phát hiện checkpoint/phiên hết
-    hạn (kế thừa `CometGraphQLClient`). Các method nghiệp vụ: tìm kiếm, bình luận, reply, bảng tin Page, reels."""
+    hạn (kế thừa `CometGraphQLClient`). Các method nghiệp vụ: tìm kiếm, bình luận, reply, bảng tin Page."""
 
     PLATFORM = "facebook"
     REFERER_URL = "https://www.facebook.com/"
@@ -169,6 +176,112 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
                 **({"type": experience} if experience else {}),
             },
         )
+
+    # --- bảng tin Page/Profile (cào theo nguồn, khôi phục 22/12/2026) ---------------------------------------------------
+    def _get_page_feed_cache(self) -> dict[str, Any]:
+        """Công thức bảng tin của tài khoản trong Redis; thiếu thì dựng qua HTTP (sdk_fallback.ensure_recipe, không mở trình duyệt).
+
+        TODO: ngày 13/11/2026 Facebook đổi biến của ProfileCometTimelineFeedRefetchQuery nên công thức dựng từ mẫu của thư viện
+        có thể bị từ chối ở request đầu. Khi đó ghi đè công thức bằng request bắt được từ trình duyệt - xem docs/facebook-accounts.md,
+        mục "Khôi phục page_feed".
+        """
+        from social_crawler.spiders.facebook.auth.sdk_fallback import ensure_recipe
+
+        key = PAGE_FEED_REDIS_KEY_TMPL.format(account=self._account)
+        cache = self._redis.get(key)
+        if cache is None and ensure_recipe(self, "page_feed"):
+            cache = self._redis.get(key)
+        if cache is None:
+            raise SessionExpiredError(
+                f"No page feed query cached in Redis (key={key!r}, account={self._account!r}). "
+                "Build it with: python -m social_crawler.spiders.facebook.auth.sdk_fallback "
+                "--account <account> --feature page_feed (see docs/facebook-accounts.md)"
+            )
+        return cache
+
+    def page_feed_supports_time_filter(self) -> bool:
+        """Query bảng tin đã lưu có phải ProfileCometTimelineFeedRefetchQuery không - query duy nhất đã biết nhận
+        afterTime/beforeTime."""
+        cache = self._get_page_feed_cache()
+        recipe = cache.get("pagination") or cache
+        return recipe.get("fb_api_req_friendly_name") == PAGE_FEED_TIME_FILTER_QUERY
+
+    def page_feed(
+        self,
+        page_id: str,
+        cursor: str | None = None,
+        after_ts: float | None = None,
+        before_ts: float | None = None,
+    ) -> dict[str, Any]:
+        """Một trang bài của bảng tin Page/Profile `page_id` (id số). Dùng query phân trang (refetch) cho mọi trang, kể cả
+        trang đầu (cursor=None).
+
+        after_ts/before_ts (giây Unix): ProfileCometTimelineFeedRefetchQuery nhận afterTime/beforeTime - Facebook chỉ trả bài
+        tạo trong khoảng đó và bỏ bài ghim (omitPinnedPost). Bỏ qua khi query đã lưu là loại khác (page_feed_supports_time_filter).
+
+        Args:
+            page_id: Id số của Page/Profile.
+            cursor: Con trỏ trang kế tiếp (None = trang đầu).
+            after_ts: Chỉ lấy bài tạo sau mốc này (giây Unix).
+            before_ts: Chỉ lấy bài tạo trước mốc này (giây Unix).
+        """
+        cache = self._get_page_feed_cache()
+        recipe = cache.get("pagination") or cache
+        template = recipe.get("variables_template")
+        if (after_ts or before_ts) and template is not None and self.page_feed_supports_time_filter():
+            # apply_variable_overrides chỉ ghi đè khoá đã có trong mẫu, nên thêm thẳng vào mẫu cho chắc (công thức bắt tay có thể
+            # thiếu các khoá này).
+            template = {
+                **template,
+                "afterTime": int(after_ts) if after_ts else None,
+                "beforeTime": int(before_ts or time.time() + 3600),
+                "omitPinnedPost": True,
+            }
+        return self._run(
+            doc_id=recipe.get("doc_id"),
+            friendly_name=recipe.get("fb_api_req_friendly_name"),
+            template=template,
+            template_source="page_feed variables_template",
+            # count: mẫu chỉ xin 2-3 bài/trang - xin 10 cho đỡ tốn request.
+            overrides={"id": page_id, "cursor": cursor, "count": 10},
+        )
+
+    def resolve_page_id(self, page_url: str) -> str | None:
+        """Id số của một Page/Profile từ URL (facebook.com/<slug> hoặc profile.php?id=...): đọc HTML trang bằng phiên
+        đăng nhập. None khi không tìm thấy - chỗ gọi truyền page_id tay.
+
+        Args:
+            page_url: URL của Page/Profile.
+        """
+        match = re.search(r"[?&]id=(\d+)", page_url)
+        if match:
+            return match.group(1)
+
+        self._throttle()
+        response = self._session.get(
+            page_url,
+            cookies=self._cache["cookies"],
+            headers=self._html_headers(),
+            timeout=20,
+            allow_redirects=False,
+        )
+        self._check_session_headers(response)
+
+        from social_crawler.spiders.facebook.auth.sdk_fallback import check_response
+
+        check_response(self, response)
+        self._persist_response_cookies()
+        html = response.text or ""
+        for pattern in (
+            r'"pageID":"(\d+)"',
+            r'"userID":"(\d+)","eligibleForProfilePlusEntityMenu',
+            r'"profile_owner":\{"id":"(\d+)"',
+            r'"entity_id":"(\d+)"',
+        ):
+            found = re.search(pattern, html)
+            if found:
+                return found.group(1)
+        return None
 
     def _html_headers(self) -> dict[str, str]:
         """GET trang HTML: cùng User-Agent / sec-ch với phiên đã bắt (24/10/2026 - trước đây không gửi header nào, lệch

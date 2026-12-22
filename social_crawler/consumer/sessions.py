@@ -1,4 +1,4 @@
-"""Đảm bảo phiên đăng nhập và các query đã bắt (search, comment, reply) trước khi chạy job."""
+"""Đảm bảo phiên đăng nhập và các query đã bắt (search, comment, reply, page feed) trước khi chạy job."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from social_crawler.constants.facebook import (
     CACHE_REDIS_KEY_TMPL,
     COMMENTS_REDIS_KEY_TMPL,
     DEFAULT_ACCOUNT_KEY,
+    PAGE_FEED_REDIS_KEY_TMPL,
     REPLIES_REDIS_KEY_TMPL,
 )
 from social_crawler.constants.threads import (
@@ -86,7 +87,7 @@ def facebook_session_is_cached(account: str | None = None) -> bool:
 
 
 def _keep_recipes_alive(account: str | None = None) -> None:
-    """Gia hạn TTL các recipe (search, comment, reply) của tài khoản trước khi kiểm tra / làm mới phiên - phiên còn trong cache
+    """Gia hạn TTL các recipe (search, comment, reply, page feed) của tài khoản trước khi kiểm tra / làm mới phiên - phiên còn trong cache
     (kể cả đã quá CACHE_MAX_AGE_SECONDS) phải còn đó cho bước làm mới qua HTTP đọc lại. Trước 18/11/2026 việc này nằm ngay trong
     facebook_session_is_cached, nên mỗi lần chỉ HỎI phiên còn không cũng gia hạn nó.
 
@@ -102,7 +103,12 @@ def _keep_recipes_alive(account: str | None = None) -> None:
         return
     from social_crawler.spiders.facebook.auth.http_refresh import RECIPE_TTL
 
-    for key_template in (CACHE_REDIS_KEY_TMPL, COMMENTS_REDIS_KEY_TMPL, REPLIES_REDIS_KEY_TMPL):
+    for key_template in (
+        CACHE_REDIS_KEY_TMPL,
+        COMMENTS_REDIS_KEY_TMPL,
+        REPLIES_REDIS_KEY_TMPL,
+        PAGE_FEED_REDIS_KEY_TMPL,
+    ):
         key = key_template.format(account=target)
         retained = session if key_template == CACHE_REDIS_KEY_TMPL else cache.get(key)
         if retained:

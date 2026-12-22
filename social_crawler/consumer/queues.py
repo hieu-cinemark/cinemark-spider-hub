@@ -14,11 +14,16 @@ from social_crawler.clients import proxy_provider
 from social_crawler.clients.redis import RedisCache
 from social_crawler.consumer.common import (
     CRAWL_JOB_KEY_TMPL,
+    FACEBOOK_LOCAL_PROCESSING_KEY,
+    FACEBOOK_LOCAL_QUEUE_KEY,
+    LOCAL_ONLY_JOB_TYPES,
     TIKTOK_LEGACY_PROCESSING_KEY,
     TIKTOK_QUEUE_KEY,
     logger,
+    page_feed_local_enabled,
+    page_feed_switch_on,
 )
-from social_crawler.consumer.dispatch import handle_request
+from social_crawler.consumer.dispatch import find_local_queue_page, handle_request
 from social_crawler.consumer.gates import (
     clear_leftover_job_key,
     facebook_search_waiting,
@@ -36,7 +41,7 @@ from social_crawler.consumer.process import sleep_interruptible
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, search_budget, tiktok_slots
 from social_crawler.runtime.job_queue import JobQueue
-from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.runtime.task_queue import is_platform_draining, restore_pending
 from social_crawler.spiders.facebook.auth.public_comments import (
     PUBLIC_COMMENTS_QUEUE_KEY,
     public_comment_proxy_ids,
@@ -120,6 +125,155 @@ async def drain_priority_queue(platform: str) -> None:
             logger.warning("priority_lane_proxy_exhausted_pausing", platform=platform, backoff_seconds=backoff)
             await sleep_interruptible(platform, backoff)
             return  # nhường cho vòng Kafka một lượt rồi mới xả tiếp
+
+
+# Hàng đợi chỉ chạy trên Mac (22/12/2026): danh sách Redis crawl_local:facebook chứa job page_feed mà máy KHÔNG đặt
+# FACEBOOK_PAGE_FEED_LOCAL=1 (VPS) nhận từ Kafka rồi chuyển sang (consumer/dispatch.handle_request). Chỉ máy có cờ xả nó - máy không có
+# cờ không bao giờ lấy job ra, nên job nằm yên ở đây (không mất) tới khi Mac chạy.
+LOCAL_QUEUE = JobQueue(FACEBOOK_LOCAL_QUEUE_KEY, FACEBOOK_LOCAL_PROCESSING_KEY)
+
+
+def recover_local_queue(platform: str) -> None:
+    """Trả job page_feed còn dở của lần chạy trước về hàng đợi. Chỉ máy có cờ FACEBOOK_PAGE_FEED_LOCAL=1 làm việc này
+    (máy khác không sở hữu `processing` của Mac).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
+    if platform != "facebook" or not page_feed_local_enabled():
+        return
+    moved = LOCAL_QUEUE.recover(RedisCache())
+    if moved:
+        logger.warning("local_requests_recovered", platform=platform, count=moved)
+
+
+def _local_gate_reason(platform: str) -> str | None:
+    """Lý do KHÔNG nên chạy job chỉ-Mac lúc này (giờ yên lặng / tài khoản chạm trần request của giờ), hoặc None nếu chạy được.
+    Cùng điều kiện với wait_out_quiet_hours / wait_out_hourly_cap của đường Kafka nhưng chỉ kiểm tra, không chờ.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+    """
+    if quiet_seconds_left(platform) > 0:
+        return "quiet_hours"
+
+    lane = lanes.current_lane()
+    if lane is not None:
+        account = lanes.lane_account(lane)
+        if not account and lanes.only_hour_capped():
+            return "hourly_cap"
+
+        return None
+
+    if hour_capped_account(platform):
+        return "hourly_cap"
+
+    return None
+
+
+async def drain_local_queue(platform: str) -> bool:
+    """Chạy TỐI ĐA MỘT job của hàng đợi crawl_local:facebook rồi trả về - chỉ khi máy này có cờ FACEBOOK_PAGE_FEED_LOCAL=1 và là
+    vòng Facebook. Vòng lặp gọi lại mỗi lượt nên các cổng an toàn (giờ yên lặng, trần giờ, còn tài khoản) và khoảng nghỉ giữa
+    các job chạy lại giữa hai job, giống đường Kafka. Giờ yên lặng / trần giờ thì KHÔNG lấy job ra (nằm yên trong hàng đợi). Job
+    lỗi cạn proxy được xếp lại cuối hàng nguyên tử (tối đa exhausted_max_requeues lần, kèm mục pending để không bị xếp trùng) rồi nghỉ.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+
+    Returns:
+        True khi đã chạy một job (chỗ gọi nên nghỉ giữa các job), False khi không có gì chạy.
+    """
+    if platform != "facebook" or not page_feed_local_enabled():
+        return False
+
+    if is_platform_draining(platform):
+        return False
+
+    # Công tắc dashboard tắt: không lấy job ra (không mất, nằm yên tới khi bật hoặc quá hạn khi xả lại).
+    if not await asyncio.to_thread(page_feed_switch_on):
+        return False
+
+    # Kiểm tra TRƯỚC khi lấy job: chưa chạy được thì job vẫn nằm trong hàng đợi, không bao giờ lấy ra rồi bỏ.
+    reason = await asyncio.to_thread(_local_gate_reason, platform)
+    if reason:
+        logger.info("local_request_deferred", platform=platform, reason=reason)
+        return False
+
+    cache = RedisCache()
+    raw, request = await asyncio.to_thread(LOCAL_QUEUE.claim, cache)
+    if raw is None:
+        return False
+
+    if not isinstance(request, dict) or request.get("type") not in LOCAL_ONLY_JOB_TYPES:
+        logger.warning("local_request_rejected", platform=platform, request=request)
+        await asyncio.to_thread(LOCAL_QUEUE.ack, cache, raw)
+        return False
+
+    logger.info("local_request_started", platform=platform, type=request.get("type"), run_id=request.get("run_id"))
+    backoff = 0.0
+    try:
+        await handle_request({**request, "platform": request.get("platform") or platform})
+    except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn cả hàng đợi
+        logger.error("local_request_error", platform=platform, error=exc, request=request)
+        if retryable_failure(exc):
+            proxy_settings = await asyncio.to_thread(get_proxy_settings)
+            retries = int(request.get("_proxy_exhausted_retries", 0))
+            if retries < int(proxy_settings["exhausted_max_requeues"]):
+                await _requeue_local_job(platform, cache, raw, request, retries)
+            else:
+                logger.error(
+                    "local_request_gave_up", telegram=True, platform=platform, retries=retries, request=request
+                )
+                await asyncio.to_thread(LOCAL_QUEUE.ack, cache, raw)
+
+            backoff = float(proxy_settings["exhausted_backoff_base_seconds"])
+        else:
+            await asyncio.to_thread(LOCAL_QUEUE.ack, cache, raw)
+    else:
+        # Không để trong finally - xem drain_priority_queue: job bị huỷ giữa chừng phải còn ở processing để lần khởi động sau trả về.
+        await asyncio.to_thread(LOCAL_QUEUE.ack, cache, raw)
+
+    if backoff:
+        logger.warning("local_lane_proxy_exhausted_pausing", platform=platform, backoff_seconds=backoff)
+        await sleep_interruptible(platform, backoff)
+
+    return True
+
+
+async def _requeue_local_job(platform: str, cache: RedisCache, raw: str, request: dict, retries: int) -> None:
+    """Xếp lại job chỉ-Mac vừa lỗi cạn proxy lên cuối hàng đợi. Đã có bản trùng page_url trong hàng đợi thì bỏ bản này (ack). Xếp lại là
+    một bước nguyên tử (gỡ khỏi processing + đẩy bản mới) nên crash giữa chừng không mất job; Redis lỗi thì raise và job còn nằm
+    ở processing để lần khởi động sau khôi phục.
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        raw: Chuỗi gốc của job trong processing.
+        request: Job vừa lỗi.
+        retries: Số lần đã xếp lại trước đó.
+    """
+    duplicate = await asyncio.to_thread(
+        find_local_queue_page, str(request.get("page_url") or ""), include_processing=False
+    )
+    if duplicate is not None:
+        logger.info("local_request_duplicate_dropped", platform=platform, run_id=request.get("run_id"))
+        await asyncio.to_thread(LOCAL_QUEUE.ack, cache, raw)
+        return
+
+    retry_request = {**request, "_proxy_exhausted_retries": retries + 1}
+    await asyncio.to_thread(LOCAL_QUEUE.requeue_replacing, cache, raw, retry_request)
+
+    # finish_task("failed") của dispatch đã gỡ mục pending: ghi lại để cinemark-api không xếp trùng page này.
+    await _restore_pending_safely(retry_request)
+    logger.info("local_request_requeued", platform=platform, retries=retries + 1)
+
+
+async def _restore_pending_safely(request: dict) -> None:
+    """Ghi lại mục pending của job vừa xếp lại; Redis lỗi chỉ log (job đã nằm an toàn trong hàng đợi)."""
+    try:
+        await asyncio.to_thread(restore_pending, request)
+    except Exception as exc:  # noqa: BLE001 - mục pending chỉ để chống xếp trùng, không đáng làm hỏng vòng lặp
+        logger.warning("task_pending_restore_failed", platform=request.get("platform"), error=exc)
 
 
 # Hàng đợi rảnh (25/10/2026): danh sách Redis crawl_idle:<platform> cho job KHÔNG dùng tài khoản (post_metrics - cập nhật

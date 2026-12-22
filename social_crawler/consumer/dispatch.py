@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from social_crawler.clients.redis import RedisCache
-from social_crawler.consumer.common import TIKTOK_QUEUE_KEY, CrawlJobFailed, CrawlJobSkipped, QueueHandoffFailed, logger
+from social_crawler.consumer.common import (
+    FACEBOOK_LOCAL_PROCESSING_KEY,
+    FACEBOOK_LOCAL_QUEUE_KEY,
+    LOCAL_ONLY_JOB_TYPES,
+    TIKTOK_QUEUE_KEY,
+    CrawlJobFailed,
+    CrawlJobSkipped,
+    QueueHandoffFailed,
+    logger,
+    page_feed_local_enabled,
+    page_feed_switch_on,
+    page_feed_too_old,
+)
+from social_crawler.consumer.gates import finish_stale_job
 from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.jobs.accounts import _import_cookies, _nurture_accounts, _refresh_token
 from social_crawler.consumer.jobs.channel_videos import run_channel_videos_spider
 from social_crawler.consumer.jobs.comments import run_comments_spider
+from social_crawler.consumer.jobs.page_feed import run_page_feed_spider
 from social_crawler.consumer.jobs.post_metrics import run_post_metrics
 from social_crawler.consumer.jobs.profiles import run_threads_profiles
 from social_crawler.consumer.jobs.public_page import run_public_page
@@ -69,6 +84,30 @@ def _hand_off_to_redis_queue(queue_key: str, request: dict[str, Any]) -> None:
         raise QueueHandoffFailed(f"could not hand request over to redis queue {queue_key}") from exc
 
 
+def find_local_queue_page(page_url: str, *, include_processing: bool = True) -> dict[str, Any] | None:
+    """Tìm job cùng page_url trong hàng đợi crawl_local:facebook (và job đang chạy dở của nó) - để một page không bị xếp hai lần.
+    Trả về job tìm thấy hoặc None.
+
+    Args:
+        page_url: Đường dẫn page của job.
+        include_processing: Tính cả job đang chạy (mặc định `True`); bỏ khi chính job đang cầm nằm ở đó.
+    """
+    if not page_url:
+        return None
+
+    cache = RedisCache()
+    keys = [FACEBOOK_LOCAL_QUEUE_KEY]
+    if include_processing:
+        keys.append(FACEBOOK_LOCAL_PROCESSING_KEY)
+
+    for key in keys:
+        for item in cache.lrange_json(key):
+            if isinstance(item, dict) and item.get("page_url") == page_url:
+                return item
+
+    return None
+
+
 async def handle_request(request: dict[str, Any]) -> bool:
     """Trả về True khi request bị bỏ qua (Dừng / drain), để consumer lấy message Kafka kế tiếp
     mà không cần khoảng nghỉ giữa các request.
@@ -102,6 +141,43 @@ async def handle_request(request: dict[str, Any]) -> bool:
     if platform == "tiktok" and "_lane" not in request:
         _hand_off_to_redis_queue(TIKTOK_QUEUE_KEY, request)
         return True
+
+    # page_feed (22/12/2026): chỉ chạy trên Mac và chỉ khi công tắc dashboard facebook_page_feed_enabled bật. Job chờ quá
+    # facebook_page_feed_max_age_hours (kể từ published_at) thì bỏ - ở đây là cổng chung cho cả Kafka lẫn crawl_local, và cũng để
+    # máy khác không giữ job cũ trong hàng đợi. Máy không có FACEBOOK_PAGE_FEED_LOCAL=1 (VPS cùng đọc topic crawl_requests) hoặc công
+    # tắc đang tắt KHÔNG chạy mà chuyển job sang hàng đợi Redis crawl_local:facebook rồi ack - Mac xả hàng đợi đó khi công tắc bật
+    # (consumer/queues.drain_local_queue). Redis lỗi thì QueueHandoffFailed: vòng Kafka không commit, job không mất.
+    if platform == "facebook" and kind in LOCAL_ONLY_JOB_TYPES:
+        if page_feed_too_old(request):
+            logger.info(
+                "page_feed_stale_dropped",
+                run_id=request.get("run_id"),
+                page_url=request.get("page_url"),
+                age_hours=round((time.time() - float(request["published_at"])) / 3600, 1),
+            )
+            finish_stale_job(request)
+            return True
+
+        if not page_feed_local_enabled() or not page_feed_switch_on():
+            # Đã có job cùng page_url đang chờ / đang chạy trong crawl_local: không xếp thêm bản trùng (gỡ mục pending của bản này).
+            try:
+                duplicate = find_local_queue_page(str(request.get("page_url") or ""))
+            except Exception as exc:
+                raise QueueHandoffFailed("could not check crawl_local for a duplicate page") from exc
+
+            if duplicate is not None:
+                logger.info(
+                    "local_only_request_duplicate", run_id=request.get("run_id"), page_url=request.get("page_url")
+                )
+                # Cùng run_id = chính message này được giao lại sau khi đã chuyển sang hàng đợi: không gỡ mục pending của nó.
+                if duplicate.get("run_id") != request.get("run_id"):
+                    finish_task(request, "skipped")
+
+                return True
+
+            _hand_off_to_redis_queue(FACEBOOK_LOCAL_QUEUE_KEY, request)
+            logger.info("local_only_request_handed_off", platform=platform, type=kind, run_id=request.get("run_id"))
+            return True
 
     # Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): như YouTube - chuyển sang hàng đợi Redis, mỗi proxy một worker
     # (consumer/queues.run_public_comments_worker) gọi lại hàm này với "_proxy_id" đã gắn.
@@ -164,6 +240,8 @@ async def handle_request(request: dict[str, Any]) -> bool:
             await run_comments_spider(request, bypass_drain=bypass_drain)
         elif request.get("type") == "channel_videos":
             await run_channel_videos_spider(request, bypass_drain=bypass_drain)
+        elif request.get("type") == "page_feed":
+            await run_page_feed_spider(request, bypass_drain=bypass_drain)
         elif request.get("type") == "post_metrics":
             await run_post_metrics(request, bypass_drain=bypass_drain)
         elif request.get("type") == "public_page":

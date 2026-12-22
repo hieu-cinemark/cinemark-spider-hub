@@ -60,6 +60,42 @@ def start_task(request: dict[str, Any]) -> None:
     logger.debug("task_started", platform=platform, run_id=run_id)
 
 
+def restore_pending(request: dict[str, Any]) -> None:
+    """Ghi lại mục "đang chờ" của một job vừa được xếp lại hàng (vd. cạn proxy) để cinemark-api còn thấy nó đang chờ và không xếp
+    trùng. start_task / finish_task đã gỡ mục này; có sẵn rồi thì không ghi thêm. Cùng dạng với app/repositories/redis/task_queue.py
+    (task_from_request) bên cinemark-api.
+
+    Args:
+        request: Yêu cầu vừa được xếp lại.
+    """
+    platform = request.get("platform")
+    run_id = request.get("run_id")
+    if not platform or not run_id:
+        return
+
+    cache = RedisCache()
+    for item in cache.lrange_json(_pending_key(platform)):
+        if isinstance(item, dict) and item.get("id") == run_id:
+            return
+
+    cache.lpush_json(
+        _pending_key(platform),
+        {
+            "id": run_id,
+            "platform": platform,
+            "type": request.get("type") or "search",
+            "label": str(request.get("page_url") or request.get("keyword") or ""),
+            "keyword_id": request.get("keyword_id"),
+            "post_id": request.get("post_id"),
+            "page_url": request.get("page_url"),
+            "bypass_drain": bool(request.get("bypass_drain")),
+            "queued_at": int(time.time()),
+            "status": "queued",
+        },
+    )
+    logger.debug("task_pending_restored", platform=platform, run_id=run_id)
+
+
 def finish_task(request: dict[str, Any], status: str, error: str | None = None) -> None:
     """Đánh dấu một job đã kết thúc: gỡ khỏi danh sách "đang chạy" của nền tảng (cần cả `platform` và `run_id`), ghi
     một dòng vào lịch sử `task_history` (giới hạn độ dài) cho dashboard, và với job `comments` ghi thêm vào

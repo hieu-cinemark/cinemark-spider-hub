@@ -32,6 +32,7 @@ class SettingsUnavailable(RuntimeError):
 
 class ProviderConfig(TypedDict):
     """Cấu hình runtime của một nhà cung cấp proxy."""
+
     key: str
     # Link đổi IP của nguồn. Có thể chứa placeholder {token} / {proxy} / {username} /
     # {password} - xem clients/proxy_provider.py.
@@ -90,6 +91,15 @@ def get_setting(key: str) -> Any:
         raise SettingsUnavailable(
             f"proxy_settings is missing key {key!r} - deploy/restart cinemark-api so it writes the new key"
         )
+    return settings[key]
+
+
+def get_setting_or(key: str, default: Any) -> Any:
+    """Như get_setting nhưng khoá thiếu (dòng proxy_settings cũ, cinemark-api chưa ghi khoá mới) thì trả `default` thay vì raise.
+    Chỉ dùng cho công tắc/ngưỡng mới mà mặc định an toàn, không làm chết vòng lặp consumer."""
+    settings = get_proxy_settings()
+    if key not in settings:
+        return default
     return settings[key]
 
 

@@ -14,6 +14,7 @@ from aiokafka.errors import KafkaError
 from social_crawler.clients import proxy_provider
 from social_crawler.clients.kafka import CRAWL_REQUESTS_TOPIC, FACEBOOK_PUBLIC_COMMENTS_TOPIC, KafkaPublisher
 from social_crawler.consumer.common import (
+    LOCAL_ONLY_JOB_TYPES,
     PLATFORM_CONSUMER_GROUPS,
     QueueHandoffFailed,
     enabled_platforms,
@@ -36,8 +37,10 @@ from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.process import sleep_interruptible
 from social_crawler.consumer.queues import (
     PRIORITY_POLL_SECONDS,
+    drain_local_queue,
     drain_priority_queue,
     recover_idle_queue,
+    recover_local_queue,
     recover_priority_queue,
     recover_public_comments_queue,
     recover_public_pages_queue,
@@ -55,7 +58,7 @@ from social_crawler.consumer.queues import (
 )
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, tiktok_slots
-from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.runtime.task_queue import is_platform_draining, restore_pending
 from social_crawler.spiders.facebook.auth.public_comments import MAX_PUBLIC_COMMENT_WORKERS
 
 # Một request thất bại vì pool.acquire_proxy_for_account(required=True) thấy cả pool
@@ -142,6 +145,13 @@ async def _requeue_after_proxy_exhaustion(
         logger.error("proxy_exhausted_requeue_failed", platform=platform, retries=retries, run_id=request.get("run_id"))
         return False
     logger.info("proxy_exhausted_requeued", platform=platform, retries=retries + 1, request=request)
+    if request.get("type") in LOCAL_ONLY_JOB_TYPES:
+        # finish_task("failed") đã gỡ mục pending của job page_feed: ghi lại để cinemark-api không xếp trùng trong lúc nó chờ chạy lại.
+        try:
+            await asyncio.to_thread(restore_pending, requeued)
+        except Exception as exc:  # noqa: BLE001 - mục pending chỉ để chống xếp trùng
+            logger.warning("task_pending_restore_failed", platform=platform, error=exc)
+
     return True
 
 
@@ -225,6 +235,12 @@ async def _run_platform_consumer_once(platform: str, group_id: str) -> bool:
                 await wait_out_hourly_cap(consumer, platform)
                 await wait_out_public_hold(consumer, platform)
                 await drain_priority_queue(platform)
+                # Mỗi lượt chỉ một job chỉ-Mac (page_feed): các cổng ở trên chạy lại trước job kế, và nghỉ giữa các job như đường Kafka.
+                if await drain_local_queue(platform):
+                    pause = await asyncio.to_thread(pause_seconds, "facebook_job")
+                    logger.info("inter_request_pause", platform=platform, seconds=round(pause, 1))
+                    await sleep_interruptible(platform, pause)
+
                 checked_at = time.monotonic()
             passing_foreign = False
             batch = await consumer.getmany(timeout_ms=PRIORITY_POLL_SECONDS * 1000, max_records=1)
@@ -415,6 +431,7 @@ async def run() -> None:
         if platform in enabled:
             await asyncio.to_thread(recover_priority_queue, platform)
             await asyncio.to_thread(recover_idle_queue, platform)
+            await asyncio.to_thread(recover_local_queue, platform)
     if "tiktok" in enabled:
         # Cổng lane còn sót của lần chạy trước (chết giữa job): xoá để lane không phải chờ TTL.
         cleared = await asyncio.to_thread(proxy_provider.clear_stale_lane_ports, lanes.INSTANCE_ID)

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants import META_PLATFORMS
 from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE, SEARCH_PAUSED_EXIT_CODE
 from social_crawler.core.logger import get_logger
+from social_crawler.db.proxy_settings import get_setting_or
 from social_crawler.runtime import pool
 
 logger = get_logger(__name__)
@@ -80,6 +83,40 @@ TIKTOK_KEYWORD_SPIDER = "tiktok_keyword_search"
 
 
 TIKTOK_CHANNEL_VIDEOS_SPIDER = "tiktok_channel_videos"
+
+
+# Cào bảng tin một Page Facebook có tài khoản (type="page_feed", khôi phục 22/12/2026).
+FACEBOOK_PAGE_FEED_SPIDER = "facebook_page_feed"
+
+
+# Job chỉ được chạy trên Mac (22/12/2026): máy KHÔNG đặt FACEBOOK_PAGE_FEED_LOCAL=1 (VPS) chuyển job sang hàng đợi Redis này
+# (consumer/dispatch.py), máy có cờ (scripts/run_facebook_local.sh) tự xả nó (consumer/queues.drain_local_queue). Tên khoá phải khớp
+# cinemark-api (app/clients/utils/crawl_queues.py). Redis dùng chung hai máy qua tunnel nên job nằm yên tới khi Mac chạy.
+FACEBOOK_LOCAL_QUEUE_KEY = "crawl_local:facebook"
+FACEBOOK_LOCAL_PROCESSING_KEY = "crawl_local:facebook:processing"
+LOCAL_ONLY_JOB_TYPES = {"page_feed"}
+
+
+def page_feed_switch_on() -> bool:
+    """Công tắc dashboard (proxy_settings facebook_page_feed_enabled, mặc định tắt): tắt thì Mac cũng không chạy page_feed, job nằm
+    yên ở crawl_local:facebook. Dòng proxy_settings cũ thiếu khoá thì coi như tắt."""
+    return bool(get_setting_or("facebook_page_feed_enabled", False))
+
+
+def page_feed_too_old(request: dict[str, Any], *, now: float | None = None) -> bool:
+    """Job page_feed đã chờ quá facebook_page_feed_max_age_hours (tính từ published_at) thì bỏ - bài booking đã được lượt sau xếp lại.
+    Job không có published_at coi như mới; max age = 0 là tắt kiểm tra."""
+    max_age_hours = float(get_setting_or("facebook_page_feed_max_age_hours", 36))
+    published_at = request.get("published_at")
+    if max_age_hours <= 0 or not isinstance(published_at, (int, float)):
+        return False
+    now = time.time() if now is None else now
+    return now - published_at > max_age_hours * 3600
+
+
+def page_feed_local_enabled() -> bool:
+    """Máy này có được chạy job page_feed không: chỉ khi đặt FACEBOOK_PAGE_FEED_LOCAL=1 (scripts/run_facebook_local.sh)."""
+    return os.getenv("FACEBOOK_PAGE_FEED_LOCAL", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 # Worker hồ sơ kênh Threads (follower) - xem run_threads_profiles.
