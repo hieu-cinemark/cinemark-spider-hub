@@ -10,6 +10,7 @@ import copy
 import json
 import time
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import unquote
 
 from social_crawler.clients.redis import RedisCache
@@ -367,6 +368,22 @@ def rebuild_session_from_cookie_header(cache, account: str, cookie_header: str, 
     return True
 
 
+def stale_state_reason(state: Any, row: dict[str, Any]) -> str | None:
+    """Lý do phiên Redis (`state` = storage_state) KHÔNG còn đáng tin so với dòng DB `row`, hoặc None khi phiên không cũ hơn DB:
+    "state_without_timestamp" (phiên cũ không ghi mốc imported_at) hoặc "db_cookie_newer" (người vận hành vừa đưa cookie mới vào
+    DB, updated_at mới hơn mốc phiên). Dùng chung cho ensure_session_current (dựng lại phiên từ DB) và cookie_db_sync (không ghi
+    phiên cũ đè lên cookie mới của DB)."""
+    state_epoch = None
+    if isinstance(state, dict):
+        state_epoch = state.get(IMPORTED_AT_KEY)
+    if state_epoch is None:
+        return "state_without_timestamp"
+    db_epoch = db_time_to_epoch(row.get("updated_at"))
+    if db_epoch is not None and db_epoch > float(state_epoch):
+        return "db_cookie_newer"
+    return None
+
+
 def ensure_session_current(cache, account: str) -> str:
     """So phiên đang lưu trong Redis với dòng DB của tài khoản, vì dashboard chỉ ghi cookie mới vào DB (kèm updated_at mới) còn
     Redis của từng máy giữ nguyên. Gọi khi đang giữ lease của tài khoản.
@@ -407,14 +424,7 @@ def ensure_session_current(cache, account: str) -> str:
     if not cookie_header:
         return SESSION_CURRENT
     db_epoch = db_time_to_epoch(row.get("updated_at"))
-    state_epoch = None
-    if isinstance(state, dict):
-        state_epoch = state.get(IMPORTED_AT_KEY)
-    reason = None
-    if state_epoch is None:
-        reason = "state_without_timestamp"
-    elif db_epoch is not None and db_epoch > float(state_epoch):
-        reason = "db_cookie_newer"
+    reason = stale_state_reason(state, row)
     if reason is None:
         return SESSION_CURRENT
     imported_at = db_epoch if db_epoch is not None else time.time()

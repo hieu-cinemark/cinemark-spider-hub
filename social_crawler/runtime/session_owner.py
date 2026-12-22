@@ -1,11 +1,11 @@
 """Quyền sở hữu phiên Facebook theo MÁY (13/12/2026).
 
-Mac và VPS mỗi máy một Redis, nên một phiên Facebook chạy ở máy này rồi bị máy kia dựng lại từ cookie DB (luôn cũ hơn cookie
-đã xoay trong Redis máy đầu) sẽ phát lại cookie cũ và bị chuyển tới /hacked-protection/. Quy tắc: MỘT phiên Facebook chỉ do
-MỘT máy dùng.
+Mac và VPS dùng chung Redis của VPS qua đường hầm SSH (scripts/run_facebook_local.sh), nhưng một phiên Facebook vẫn chỉ được MỘT
+máy dùng: máy thứ hai dựng lại phiên từ cookie DB cũ hơn cookie đã xoay sẽ phát lại cookie cũ và bị chuyển tới
+/hacked-protection/. Cookie ghi về DB (accounts/cookie_db_sync.py) cũng chỉ được ghi khi phiên thuộc máy này hoặc chưa ai nhận.
 
-Nguồn sự thật là cột `platform_accounts.session_host` trên D1 cinemark-config-db (dùng chung hai máy; Redis mỗi máy một cái thì
-không ngăn được hai máy cùng nhận tài khoản). Máy nào thấy cột thuộc máy khác thì bỏ qua tài khoản (không đánh dấu chết, không
+Nguồn sự thật là cột `platform_accounts.session_host` trên D1 cinemark-config-db (dùng chung hai máy; khoá Redis không đủ vì một
+số máy vẫn có thể chạy với Redis riêng). Máy nào thấy cột thuộc máy khác thì bỏ qua tài khoản (không đánh dấu chết, không
 đặt khoá lỗi); thấy cột trống thì nhận về mình bằng một câu UPDATE nguyên tử rồi đọc lại để biết chủ thật. Chuyển phiên sang máy
 khác bằng `python -m scripts.handoff_session` (ghi session_host của máy đích).
 

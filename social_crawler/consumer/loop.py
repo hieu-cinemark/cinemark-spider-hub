@@ -55,6 +55,7 @@ from social_crawler.consumer.queues import (
     run_youtube_lane,
     wait_out_hourly_cap,
     wait_out_quiet_hours,
+    warn_instance_setup,
 )
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, tiktok_slots
@@ -427,6 +428,7 @@ async def run() -> None:
     logger.info("crawl_consumer_platforms", platforms=enabled)
     # Trả job dở của lần chạy trước về hàng đợi MỘT lần, trước khi tạo task nào: nếu để từng lane tự làm sau khi vào group thì
     # có thể trả nhầm job lane khác vừa lấy.
+    await asyncio.to_thread(warn_instance_setup)
     for platform in PLATFORM_CONSUMER_GROUPS:
         if platform in enabled:
             await asyncio.to_thread(recover_priority_queue, platform)

@@ -13,7 +13,7 @@ import pytest
 
 from social_crawler.consumer import common, dispatch, gates, loop, process, queues
 from social_crawler.runtime import pool, task_queue
-from tests.test_priority_lane import FakeCache, _setup
+from tests.test_priority_lane import FakeCache, _setup, processing_key
 
 
 def _cancelling_handler():
@@ -28,7 +28,7 @@ def test_cancelled_priority_job_stays_in_processing(monkeypatch):
     FakeCache.lists["crawl_priority:facebook"] = [json.dumps({"run_id": "a"})]
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(queues.drain_priority_queue("facebook"))
-    assert [json.loads(r) for r in FakeCache.lists["crawl_priority:facebook:processing"]] == [{"run_id": "a"}]
+    assert [json.loads(r) for r in FakeCache.lists[processing_key("crawl_priority", "facebook")]] == [{"run_id": "a"}]
     queues.recover_priority_queue("facebook")
     assert [json.loads(r) for r in FakeCache.lists["crawl_priority:facebook"]] == [{"run_id": "a"}]
 
@@ -38,7 +38,7 @@ def test_cancelled_idle_job_stays_in_processing(monkeypatch):
     FakeCache().lpush_json("crawl_idle:facebook", {"type": "post_metrics", "run_id": "a"})
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(queues.run_one_idle_job("facebook"))
-    assert len(FakeCache.lists["crawl_idle:facebook:processing"]) == 1
+    assert len(FakeCache.lists[processing_key("crawl_idle", "facebook")]) == 1
 
 
 def test_retryable_outcome_is_requeued_on_priority_lane(monkeypatch):

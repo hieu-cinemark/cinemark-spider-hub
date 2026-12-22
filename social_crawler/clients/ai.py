@@ -96,6 +96,7 @@ def _preview(text: str, limit: int) -> str:
 @dataclass
 class AiUsage:
     """Số liệu token do nhà cung cấp AI trả cho lượt gọi."""
+
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None

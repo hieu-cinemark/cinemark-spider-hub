@@ -37,6 +37,7 @@ def handle_from_url(value: str) -> str | None:
 @dataclass
 class ChannelResult:
     """Kết quả đọc bài viết công khai của một kênh Threads."""
+
     handle: str
     status: str = "ok"  # ok | not_found | blocked | error
     error: str | None = None

@@ -44,6 +44,7 @@ BLOCKED_STATUSES = {"login_redirect", "no_metrics", "timeout", "http_error"}
 @dataclass
 class FetchResult:
     """Kết quả lấy chỉ số cùng trạng thái để consumer xử lý."""
+
     status: str  # ok | unavailable | login_redirect | no_metrics | timeout | http_error
     http_status: int
     final_url: str

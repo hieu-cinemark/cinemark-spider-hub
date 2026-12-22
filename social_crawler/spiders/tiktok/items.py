@@ -52,6 +52,7 @@ class TikTokChannelVideoItem(_VideoFields):
 @dataclass
 class TikTokCommentItem:
     """Bình luận TikTok đã chuẩn hoá cho pipeline thu thập."""
+
     video_id: str
     comment_id: str | None = None
     message: str | None = None

@@ -197,3 +197,47 @@ def test_telegram_does_not_import_logging_pipeline():
                 assert all(item.name != "logger" for item in node.names)
         elif isinstance(node, ast.Import):
             assert all(item.name != "social_crawler.core.logger" for item in node.names)
+
+
+def test_secrets_are_redacted_by_key_name_recursively():
+    from social_crawler.core import logger as core_logger
+
+    event = {
+        "event": "x",
+        "cookie": "c_user=1; xs=2",
+        "password": "pw",
+        "proxy_url": "http://user:secret@1.2.3.4:8080",
+        "account": "a@x.com",
+        "request": {
+            "type": "search",
+            "Authorization": "Bearer abc",
+            "totp_secret": "JBSW",
+            "nested": [{"access_token": "t", "keyword": "ok"}],
+        },
+    }
+    out = core_logger._redact_secrets(None, "info", event)
+    assert out["cookie"] == "***" and out["password"] == "***"
+    assert out["proxy_url"] == "http://***@1.2.3.4:8080"
+    assert out["account"] == "a@x.com"
+    assert out["request"]["Authorization"] == "***" and out["request"]["totp_secret"] == "***"
+    assert out["request"]["nested"][0] == {"access_token": "***", "keyword": "ok"}
+    assert out["request"]["type"] == "search"
+
+
+def test_json_tracebacks_do_not_include_local_variables():
+    """Biến cục bộ (cookie, mật khẩu) không được lọt vào traceback JSON / Telegram."""
+    from social_crawler.core import logger as core_logger
+
+    renderer = core_logger._json_traceback_renderer()
+
+    def boom():
+        password = "hunter2-secret"  # noqa: F841 - biến cục bộ cần kiểm tra không bị in
+        raise ValueError("x")
+
+    try:
+        boom()
+    except ValueError:
+        import sys
+
+        out = renderer(None, "error", {"event": "x", "exc_info": sys.exc_info()})
+    assert "hunter2-secret" not in repr(out)

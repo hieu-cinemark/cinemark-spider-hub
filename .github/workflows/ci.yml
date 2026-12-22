@@ -25,6 +25,10 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
 
+      # Chặn merge nếu code chưa được format (ruff format).
+      - name: Format check (ruff)
+        run: ruff format --check .
+
       # Blocking: this suite only tests pure extraction logic against
       # captured fixtures (no live network/DB/Redis needed), so it's safe
       # to run in CI and should stay green - a break here is a real

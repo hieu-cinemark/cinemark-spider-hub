@@ -32,6 +32,7 @@ import queue
 import re
 import sys
 import threading
+from typing import Any
 
 import structlog
 
@@ -132,6 +133,76 @@ def _normalize_error_fields(_logger, _method_name, event_dict):
         error = str(error) or type(error).__name__
     if isinstance(error, str):
         event_dict["error"] = error if len(error) <= _ERROR_MAX_CHARS else error[:_ERROR_MAX_CHARS] + "…"
+    return event_dict
+
+
+# Trường nhạy cảm che theo TÊN khoá (không phân biệt hoa thường, "-" coi như "_"), áp cho mọi cấp lồng nhau kể cả trong `request`.
+_SENSITIVE_KEYS = {
+    "cookie",
+    "cookies",
+    "set_cookie",
+    "password",
+    "passwd",
+    "totp",
+    "totp_secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "email_password",
+    "api_key",
+    "apikey",
+    "authorization",
+    "proxy_authorization",
+    "secret",
+    "client_secret",
+}
+_SENSITIVE_SUFFIXES = ("_token", "_password", "_secret", "_api_key")
+_REDACTED = "***"
+_REDACT_MAX_DEPTH = 8
+# user:pass@ trong URL (proxy_url...): giữ scheme và host, bỏ phần đăng nhập.
+_URL_CREDENTIALS_RE = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@")
+
+
+def _is_sensitive_key(key: object) -> bool:
+    """True khi tên khoá thuộc nhóm bí mật (cookie, mật khẩu, token, khoá API...)."""
+    name = str(key).strip().lower().replace("-", "_")
+    if name in _SENSITIVE_KEYS:
+        return True
+    return name.endswith(_SENSITIVE_SUFFIXES)
+
+
+def _redact_value(value: Any, depth: int = 0) -> Any:
+    """Bản sao của `value` đã che: khoá nhạy cảm (đệ quy qua dict/list/tuple) thành "***", chuỗi có user:pass@ trong URL bị bỏ phần
+    đăng nhập. Không sửa đối tượng gốc."""
+    if isinstance(value, str):
+        return _URL_CREDENTIALS_RE.sub(r"\1" + _REDACTED + "@", value)
+    if depth >= _REDACT_MAX_DEPTH:
+        return value
+    if isinstance(value, dict):
+        redacted: dict[Any, Any] = {}
+        for key, item in value.items():
+            if _is_sensitive_key(key) and item not in (None, ""):
+                redacted[key] = _REDACTED
+            else:
+                redacted[key] = _redact_value(item, depth + 1)
+        return redacted
+    if isinstance(value, (list, tuple)):
+        items = [_redact_value(item, depth + 1) for item in value]
+        if isinstance(value, tuple):
+            return tuple(items)
+        return items
+    return value
+
+
+def _redact_secrets(_logger, _method_name, event_dict):
+    """Che trường nhạy cảm theo tên khoá trước khi log ra console/file/JSON và trước khi chuyển sang Telegram."""
+    for key in list(event_dict):
+        if key in ("event", "msg", "timestamp", "level", "service", "logger", "platform", "_module"):
+            continue
+        if _is_sensitive_key(key) and event_dict[key] not in (None, ""):
+            event_dict[key] = _REDACTED
+        else:
+            event_dict[key] = _redact_value(event_dict[key])
     return event_dict
 
 
@@ -428,6 +499,12 @@ class _ColoredConsoleRenderer:
         return "\n".join(lines)
 
 
+def _json_traceback_renderer():
+    """Traceback dạng dict cho log JSON, KHÔNG kèm biến cục bộ: mặc định của structlog (show_locals=True) in cả cookie / mật khẩu
+    đang nằm trong biến của hàm, lọt qua bước che bí mật."""
+    return structlog.processors.ExceptionRenderer(structlog.tracebacks.ExceptionDictTransformer(show_locals=False))
+
+
 def _configure_once() -> None:
     """Cấu hình structlog từ thiết lập của tiến trình ở lần ghi log đầu tiên."""
     global _configured
@@ -450,9 +527,10 @@ def _configure_once() -> None:
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             _add_service_fields,
             _normalize_error_fields,
+            _redact_secrets,
             _add_vietnamese_message,
             structlog.processors.StackInfoRenderer(),
-            structlog.processors.dict_tracebacks if as_json else structlog.processors.format_exc_info,
+            _json_traceback_renderer() if as_json else structlog.processors.format_exc_info,
             _telegram_processor,
             renderer,
         ],

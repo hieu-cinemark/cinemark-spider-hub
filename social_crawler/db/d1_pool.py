@@ -397,16 +397,29 @@ def rest_account_until(platform: str, needle: str, until: Any) -> bool:
     return bool(rows)
 
 
-def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
-    """Cập nhật `account_cookie`."""
+def update_account_cookie(platform: str, row_id: int, cookie: str, owner_host: str | None = None) -> bool:
+    """Cập nhật `account_cookie`.
+
+    Có `owner_host` (chỉ Facebook dùng): chỉ ghi khi phiên thuộc máy này hoặc chưa ai nhận, để máy không phải chủ không ghi cookie
+    cũ đè lên cookie mới của máy chủ. Không khớp dòng nào thì log cảnh báo, không thử lại. Cột session_host chưa migrate thì bỏ
+    điều kiện chủ."""
+    global _session_host_available
+    sql = "UPDATE platform_accounts SET cookie = ? WHERE platform = ? AND id = ?"
+    params: list[Any] = [cookie, platform, row_id]
+    if owner_host and _session_host_available:
+        sql += " AND (session_host = ? OR session_host IS NULL OR session_host = '')"
+        params.append(owner_host)
     try:
-        rows = d1.query(
-            "UPDATE platform_accounts SET cookie = ? WHERE platform = ? AND id = ? RETURNING id",
-            [cookie, platform, row_id],
-        )
+        rows = d1.query(sql + " RETURNING id", params)
     except D1Error as exc:
+        if owner_host and "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return update_account_cookie(platform, row_id, cookie)
         logger.error("db_update_account_cookie_failed", platform=platform, row_id=row_id, error=exc)
         return False
+    if not rows and owner_host and _session_host_available:
+        logger.warning("db_update_account_cookie_not_owner", platform=platform, row_id=row_id, host=owner_host)
     return bool(rows)
 
 

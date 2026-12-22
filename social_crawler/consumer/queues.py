@@ -60,24 +60,69 @@ PRIORITY_POLL_SECONDS = 15
 
 # Job đang chạy của làn ưu tiên nằm ở đây (LMOVE từ hàng đợi) tới khi xong mới xoá: restart / crash giữa chừng thì lần
 # khởi động sau trả nó về hàng đợi thay vì mất (trước 22/10/2026 RPOP lấy hẳn ra - job dở là mất).
-PRIORITY_PROCESSING_KEY_TMPL = "crawl_priority:{platform}:processing"
+# Danh sách đang chạy riêng theo instance (như TikTok / YouTube): Mac và VPS dùng chung Redis, nên khởi động lại một máy chỉ được trả
+# job của CHÍNH nó, không được trả nhầm job máy kia đang chạy (sẽ chạy trùng).
+PRIORITY_LEGACY_PROCESSING_KEY_TMPL = "crawl_priority:{platform}:processing"
+PRIORITY_PROCESSING_KEY_TMPL = PRIORITY_LEGACY_PROCESSING_KEY_TMPL + ":{instance}"
+
+
+def legacy_recovery_enabled() -> bool:
+    """RECOVER_LEGACY_PROCESSING=1: trả danh sách processing chung cũ (không hậu tố instance) về hàng đợi. Chỉ bật một lần."""
+    return os.getenv("RECOVER_LEGACY_PROCESSING", "").strip() == "1"
 
 
 def _priority_queue(platform: str) -> JobQueue:
     return JobQueue(
-        PRIORITY_QUEUE_KEY_TMPL.format(platform=platform), PRIORITY_PROCESSING_KEY_TMPL.format(platform=platform)
+        PRIORITY_QUEUE_KEY_TMPL.format(platform=platform),
+        PRIORITY_PROCESSING_KEY_TMPL.format(platform=platform, instance=lanes.INSTANCE_ID),
     )
 
 
 def recover_priority_queue(platform: str) -> None:
-    """Khôi phục `priority_queue`.
+    """Trả job ưu tiên còn dở của CHÍNH instance này về hàng đợi. Danh sách đang chạy chung cũ (không hậu tố, trước khi tách theo
+    instance) CHỈ được trả khi đặt RECOVER_LEGACY_PROCESSING=1 (làm một lần lúc chuyển, trên đúng một máy, khi không còn bản cũ nào
+    chạy): nếu trả mỗi lần khởi động thì job máy kia (bản cũ) đang chạy bị chạy trùng.
 
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    moved = _priority_queue(platform).recover(RedisCache())
+    cache = RedisCache()
+    moved = _priority_queue(platform).recover(cache)
+    if legacy_recovery_enabled():
+        legacy = JobQueue(
+            PRIORITY_QUEUE_KEY_TMPL.format(platform=platform),
+            PRIORITY_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform),
+        )
+        moved += legacy.recover(cache)
     if moved:
         logger.warning("priority_requests_recovered", platform=platform, count=moved)
+
+
+def warn_instance_setup(platforms: list[str] | None = None) -> None:
+    """Lúc khởi động: cảnh báo khi CRAWLER_INSTANCE_ID / FACEBOOK_SESSION_HOST chưa đặt (tên máy mặc định có thể đổi, làm mồ côi
+    danh sách processing theo instance và lệch chủ phiên), và liệt kê danh sách processing còn mục của instance KHÁC để người vận hành
+    thấy (khôi phục tay bằng scripts/recover_processing.py). Chỉ log, không đổi dữ liệu.
+
+    Args:
+        platforms: Các nền tảng đang chạy; mặc định cả ba nền tảng có làn ưu tiên.
+    """
+    missing = [name for name in ("CRAWLER_INSTANCE_ID", "FACEBOOK_SESSION_HOST") if not os.getenv(name, "").strip()]
+    if missing:
+        logger.warning("instance_env_not_configured", telegram=True, missing=missing, instance=lanes.INSTANCE_ID)
+    cache = RedisCache()
+    foreign = {}
+    for pattern in (
+        PRIORITY_LEGACY_PROCESSING_KEY_TMPL.format(platform="*") + ":*",
+        IDLE_LEGACY_PROCESSING_KEY_TMPL.format(platform="*") + ":*",
+    ):
+        for key in cache.scan_keys(pattern):
+            if key.endswith(f":{lanes.INSTANCE_ID}"):
+                continue
+            count = cache.list_length(key)
+            if count:
+                foreign[key] = count
+    if foreign:
+        logger.warning("processing_lists_of_other_instances", lists=foreign, instance=lanes.INSTANCE_ID)
 
 
 async def drain_priority_queue(platform: str) -> None:
@@ -100,6 +145,7 @@ async def drain_priority_queue(platform: str) -> None:
             "priority_request_started", platform=platform, type=request.get("type"), run_id=request.get("run_id")
         )
         backoff = 0.0
+        requeued = False
         try:
             await handle_request({**request, "platform": request.get("platform") or platform})
         except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn cả làn
@@ -108,10 +154,12 @@ async def drain_priority_queue(platform: str) -> None:
                 proxy_settings = await asyncio.to_thread(get_proxy_settings)
                 retries = int(request.get("_proxy_exhausted_retries", 0))
                 if retries < int(proxy_settings["exhausted_max_requeues"]):
-                    # LPUSH = cuối hàng (RPOP lấy từ đầu kia): các job ưu tiên khác được chạy trước.
+                    # Gỡ khỏi processing + đẩy lên CUỐI hàng (các job ưu tiên khác chạy trước) là một script Lua nguyên tử:
+                    # crash giữa chừng không để job vắng mặt ở cả hai nơi hay có bản trùng. Mục gốc đã được gỡ nên không ack nữa.
                     await asyncio.to_thread(
-                        cache.lpush_json, queue.key, {**request, "_proxy_exhausted_retries": retries + 1}
+                        queue.requeue_replacing, cache, raw, {**request, "_proxy_exhausted_retries": retries + 1}
                     )
+                    requeued = True
                     logger.info("priority_request_requeued", platform=platform, retries=retries + 1)
                 else:
                     logger.error(
@@ -120,7 +168,8 @@ async def drain_priority_queue(platform: str) -> None:
                 backoff = float(proxy_settings["exhausted_backoff_base_seconds"])
         # Không để trong finally: job bị huỷ giữa chừng (CancelledError) phải còn nằm trong processing để lần khởi động sau
         # trả về hàng đợi. Job đã xong mà chết trước dòng này thì chạy lại - run_id đã xong bị handle_request bỏ qua.
-        await asyncio.to_thread(queue.ack, cache, raw)
+        if not requeued:
+            await asyncio.to_thread(queue.ack, cache, raw)
         if backoff:
             logger.warning("priority_lane_proxy_exhausted_pausing", platform=platform, backoff_seconds=backoff)
             await sleep_interruptible(platform, backoff)
@@ -280,21 +329,33 @@ async def _restore_pending_safely(request: dict) -> None:
 # số bài Facebook bằng trang không đăng nhập). Chỉ chạy khi vòng lặp không có việc gì khác: Kafka trống sau khi đã xả làn
 # ưu tiên, hoặc trong giờ yên lặng Meta. Job loại khác lọt vào đây bị bỏ - chúng cần tài khoản, không được chạy lúc nghỉ.
 IDLE_QUEUE_KEY_TMPL = "crawl_idle:{platform}"
-IDLE_PROCESSING_KEY_TMPL = "crawl_idle:{platform}:processing"
+# Danh sách đang chạy riêng theo instance - lý do như PRIORITY_PROCESSING_KEY_TMPL.
+IDLE_LEGACY_PROCESSING_KEY_TMPL = "crawl_idle:{platform}:processing"
+IDLE_PROCESSING_KEY_TMPL = IDLE_LEGACY_PROCESSING_KEY_TMPL + ":{instance}"
 IDLE_JOB_TYPES = {"post_metrics"}
 
 
 def _idle_queue(platform: str) -> JobQueue:
-    return JobQueue(IDLE_QUEUE_KEY_TMPL.format(platform=platform), IDLE_PROCESSING_KEY_TMPL.format(platform=platform))
+    return JobQueue(
+        IDLE_QUEUE_KEY_TMPL.format(platform=platform),
+        IDLE_PROCESSING_KEY_TMPL.format(platform=platform, instance=lanes.INSTANCE_ID),
+    )
 
 
 def recover_idle_queue(platform: str) -> None:
-    """Khôi phục `idle_queue`.
+    """Trả job rảnh còn dở của CHÍNH instance này về hàng đợi; danh sách chung cũ (không hậu tố) chỉ được trả khi
+    RECOVER_LEGACY_PROCESSING=1, như recover_priority_queue.
 
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    moved = _idle_queue(platform).recover(RedisCache())
+    cache = RedisCache()
+    moved = _idle_queue(platform).recover(cache)
+    if legacy_recovery_enabled():
+        legacy = JobQueue(
+            IDLE_QUEUE_KEY_TMPL.format(platform=platform), IDLE_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform)
+        )
+        moved += legacy.recover(cache)
     if moved:
         logger.warning("idle_requests_recovered", platform=platform, count=moved)
 
@@ -312,6 +373,7 @@ async def run_one_idle_job(platform: str) -> bool:
     raw, request = await asyncio.to_thread(queue.claim, cache)
     if raw is None:
         return False
+    requeued = False
     try:
         if not isinstance(request, dict) or request.get("type") not in IDLE_JOB_TYPES:
             logger.warning("idle_request_rejected", platform=platform, request=request)
@@ -320,8 +382,21 @@ async def run_one_idle_job(platform: str) -> bool:
             await handle_request({**request, "platform": request.get("platform") or platform})
     except Exception as exc:  # noqa: BLE001 - một job lỗi không được chặn vòng lặp
         logger.error("idle_request_error", platform=platform, error=exc, request=request)
+        if isinstance(request, dict) and retryable_failure(exc):
+            # Cạn proxy: xếp lại cuối hàng như các làn khác (tối đa exhausted_max_requeues lần) thay vì ack làm mất job.
+            proxy_settings = await asyncio.to_thread(get_proxy_settings)
+            retries = int(request.get("_proxy_exhausted_retries", 0))
+            if retries < int(proxy_settings["exhausted_max_requeues"]):
+                await asyncio.to_thread(
+                    queue.requeue_replacing, cache, raw, {**request, "_proxy_exhausted_retries": retries + 1}
+                )
+                requeued = True
+                logger.info("idle_request_requeued", platform=platform, retries=retries + 1)
+            else:
+                logger.error("idle_request_gave_up", telegram=True, platform=platform, retries=retries, request=request)
     # Không để trong finally - xem drain_priority_queue.
-    await asyncio.to_thread(queue.ack, cache, raw)
+    if not requeued:
+        await asyncio.to_thread(queue.ack, cache, raw)
     return True
 
 
@@ -622,6 +697,8 @@ TIKTOK_LOCK_KEY_TMPL = "crawl_tiktok:lock:{identity}"
 TIKTOK_LOCK_PATTERN = "crawl_tiktok:lock:*"
 TIKTOK_LOCK_TTL_SECONDS = proxy_provider.LANE_PORT_TTL_SECONDS  # dài hơn job lâu nhất, như cổng lane
 TIKTOK_BUSY_REQUEUE_SECONDS = 1.0
+# Khoá được gia hạn định kỳ khi job còn chạy (TTL cố định có thể hết trước khi job xong -> worker khác chạy trùng cùng từ khoá).
+TIKTOK_LOCK_RENEW_SECONDS = max(1, TIKTOK_LOCK_TTL_SECONDS // 3)
 
 
 def tiktok_job_identity(request: dict) -> str | None:
@@ -690,6 +767,27 @@ async def _requeue_tiktok_after_exhaustion(cache: RedisCache, raw: str, request:
     return replaced
 
 
+async def _renew_tiktok_lock(cache: RedisCache, lock_key: str, lock_owner: str) -> None:
+    """Gia hạn khoá độc quyền của job TikTok đang chạy mỗi TIKTOK_LOCK_RENEW_SECONDS tới khi bị huỷ (job xong). Khoá không còn là
+    của mình (hết hạn và người khác nhận) thì ngừng gia hạn và log; Redis lỗi chỉ log rồi thử lại ở nhịp sau (TTL còn dư).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        lock_key: Khoá độc quyền của job.
+        lock_owner: Giá trị khoá của worker này.
+    """
+    while True:
+        await asyncio.sleep(TIKTOK_LOCK_RENEW_SECONDS)
+        try:
+            renewed = await asyncio.to_thread(cache.expire_if_equals, lock_key, lock_owner, TIKTOK_LOCK_TTL_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - Redis chập chờn không được làm hỏng job đang chạy
+            logger.warning("tiktok_lock_renew_failed", key=lock_key, error=exc)
+            continue
+        if not renewed:
+            logger.warning("tiktok_lock_lost", key=lock_key)
+            return
+
+
 async def _release_tiktok_job(cache: RedisCache, lock_key: str | None, lock_owner: str, skipped: bool) -> None:
     """Nhả cổng proxy của lane (bỏ qua khi job bị bỏ qua mà lane chưa lease cổng nào), khoá độc quyền và chỗ trong bộ giới hạn - luôn
     nhả đủ cả ba, kể cả khi một bước lỗi hoặc bị huỷ."""
@@ -746,6 +844,9 @@ async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
     outcome = "done"
     skipped = False
     retryable = False
+    renew_task = None
+    if lock_key:
+        renew_task = asyncio.create_task(_renew_tiktok_lock(cache, lock_key, lock_owner))
     try:
         try:
             skipped = bool(await handle_request({**request, "platform": "tiktok", "_lane": lane}))
@@ -753,8 +854,15 @@ async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
             logger.error("crawl_request_error", platform="tiktok", error=exc, request=request)
             retryable = retryable_failure(exc)
     finally:
-        # Nhả khoá TRƯỚC khi xếp lại để worker khác lấy lại job không gặp lại chính khoá này.
-        await _release_tiktok_job(cache, lock_key, lock_owner, skipped)
+        # Dừng gia hạn trước khi nhả khoá (nếu không, nhịp gia hạn cuối có thể chạy sau lúc xoá). try/finally lồng: lần huỷ thứ hai
+        # đúng lúc đang chờ task gia hạn cũng không được bỏ qua việc nhả cổng / khoá / chỗ.
+        try:
+            if renew_task is not None:
+                renew_task.cancel()
+                await asyncio.gather(renew_task, return_exceptions=True)
+        finally:
+            # Nhả khoá TRƯỚC khi xếp lại để worker khác lấy lại job không gặp lại chính khoá này.
+            await _release_tiktok_job(cache, lock_key, lock_owner, skipped)
     if skipped:
         outcome = "skipped"
     acked = False

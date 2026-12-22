@@ -22,6 +22,7 @@ class FakeCache:
     def __init__(self):
         self.lists: dict[str, list[str]] = {}
         self.values: dict[str, object] = {}
+        self.renewed: list[tuple[str, int]] = []
 
     def _list(self, key):
         return self.lists.setdefault(key, [])
@@ -77,6 +78,12 @@ class FakeCache:
             del self.values[key]
             return True
         return False
+
+    def expire_if_equals(self, key, value, ttl_seconds):
+        if self.values.get(key) != value:
+            return False
+        self.renewed.append((key, ttl_seconds))
+        return True
 
     def scan_keys(self, pattern):
         prefix = pattern.rstrip("*")
@@ -192,7 +199,8 @@ def test_workers_respect_limiter_limit(cache, fast_worker, monkeypatch):
     for index in range(5):
         cache.lpush_json(TIKTOK_QUEUE_KEY, {"platform": "tiktok", "run_id": f"r{index}", "keyword_id": f"k{index}"})
 
-    asyncio.run(_run_workers(5, lambda: state["done"] == 5))
+    # Chờ cả bước nhả cổng sau job (chạy sau khi handler xong), không chỉ handler.
+    asyncio.run(_run_workers(5, lambda: state["done"] == 5 and len(fast_worker) == 5))
     assert state["peak"] == 3
     assert state["done"] == 5
     assert len(fast_worker) == 5  # mỗi job nhả cổng lane khi xong
@@ -452,7 +460,8 @@ def test_same_keyword_never_runs_on_two_workers_at_once(cache, fast_worker, monk
     monkeypatch.setattr(queues, "handle_request", fake_handle)
     for run_id, keyword_id in [("a1", "kw-a"), ("a2", "kw-a"), ("b1", "kw-b")]:
         cache.lpush_json(TIKTOK_QUEUE_KEY, {"platform": "tiktok", "run_id": run_id, "keyword_id": keyword_id})
-    asyncio.run(_run_workers(3, lambda: len(finished) == 3))
+    # Chờ khoá cuối cùng được nhả (xảy ra sau khi handler xong).
+    asyncio.run(_run_workers(3, lambda: len(finished) == 3 and not cache.values))
     assert peak == {"kw-a": 1, "kw-b": 1}
     assert sorted(finished) == ["a1", "a2", "b1"]  # job bị khoá không mất, chạy sau khi khoá nhả
     assert cache.values == {}  # mọi khoá đã nhả
@@ -548,3 +557,34 @@ def test_tiktok_lane_job_keys_do_not_collide_with_kafka_loop_key():
     assert kafka_key == "crawl_job:tiktok"
     assert worker_keys == [f"crawl_job:tiktok:lane{lane}" for lane in range(1, 5)]
     assert kafka_key not in worker_keys
+
+
+def test_lock_is_renewed_while_job_runs_and_released_after(cache, fast_worker, monkeypatch):
+    """Khoá độc quyền có TTL cố định: job chạy lâu hơn TTL thì phải được gia hạn, xong thì nhả đúng khoá của mình."""
+    _use_limit(monkeypatch, explicit=1)
+    monkeypatch.setattr(queues, "TIKTOK_LOCK_RENEW_SECONDS", 0.01)
+
+    async def slow(request):
+        await asyncio.sleep(0.1)
+        return False
+
+    monkeypatch.setattr(queues, "handle_request", slow)
+    cache.lpush_json(TIKTOK_QUEUE_KEY, {"platform": "tiktok", "run_id": "r1", "keyword_id": "kw"})
+    asyncio.run(queues._run_one_tiktok_job(cache, 1))
+    assert len(cache.renewed) >= 2
+    assert cache.renewed[0] == ("crawl_tiktok:lock:search:kw", queues.TIKTOK_LOCK_TTL_SECONDS)
+    renewed_count = len(cache.renewed)
+    assert cache.values == {}
+
+    async def no_more_renewals():
+        await asyncio.sleep(0.05)
+
+    asyncio.run(no_more_renewals())
+    assert len(cache.renewed) == renewed_count
+
+
+def test_renew_stops_when_lock_was_taken_over(cache, monkeypatch):
+    monkeypatch.setattr(queues, "TIKTOK_LOCK_RENEW_SECONDS", 0.01)
+    cache.values["crawl_tiktok:lock:search:kw"] = "someone-else:1"
+    asyncio.run(asyncio.wait_for(queues._renew_tiktok_lock(cache, "crawl_tiktok:lock:search:kw", "me:1"), 1))
+    assert cache.renewed == []

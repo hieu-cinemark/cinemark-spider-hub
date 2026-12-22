@@ -206,7 +206,14 @@ Mỗi máy một Redis, nên một phiên chạy ở máy này rồi dựng lạ
 
 ### Triển khai lần đầu
 1. Áp migration `0002_session_host.sql` cho `cinemark-config-db` (repo cinemark, `apps/api`).
-2. Deploy spider-hub ở cả hai máy; đặt `FACEBOOK_SESSION_HOST` nếu tên máy không ổn định.
+2. Deploy spider-hub ở cả hai máy. **Đặt cố định `CRAWLER_INSTANCE_ID` và `FACEBOOK_SESSION_HOST` (mỗi máy một giá trị, vd. `mac` / `vps`)
+   trong `.env`**: mặc định là hostname, mà macOS có thể đổi; hostname đổi thì danh sách job đang chạy theo instance
+   (`crawl_priority:*:processing:<instance>`, `crawl_idle:*:processing:<instance>`) thành mồ côi và khoá chủ phiên lệch (máy không còn là
+   chủ phiên của chính nó, không ghi được cookie về DB). Chưa đặt thì consumer cảnh báo Telegram lúc khởi động (`instance_env_not_configured`)
+   và log `processing_lists_of_other_instances` nếu thấy danh sách còn mục của instance khác; trả tay bằng
+   `python -m scripts.recover_processing <instance_id>` (mặc định dry-run, `--apply` để làm thật; chỉ khi instance đó không còn chạy).
+   Danh sách processing chung cũ (không hậu tố) chỉ được trả khi đặt `RECOVER_LEGACY_PROCESSING=1` một lần trên một máy, lúc không còn bản cũ chạy.
+   Chế độ dùng chung Redis qua tunnel: `handoff_session` từ chối (nguồn và đích là một Redis), chỉ đổi chủ bằng `--release`.
 3. TRƯỚC khi bật lại cào, trên Mac chạy `.venv/bin/python -m scripts.handoff_session <tài khoản> --show-owner` cho từng tài khoản
    đang dùng. Cột trống nghĩa là máy nào dùng trước sẽ nhận - nếu cả hai máy đang chạy Facebook, hãy đặt chủ rõ ràng bằng
    handoff (dưới đây) hoặc dừng một máy.

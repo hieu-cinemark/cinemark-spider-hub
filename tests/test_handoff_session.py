@@ -352,3 +352,26 @@ def test_missing_session_host_column_is_tolerated(monkeypatch):
     assert d1_pool.get_session_host("facebook", ACCOUNT) is None
     assert d1_pool.claim_session_host("facebook", ACCOUNT, "mac") is False
     monkeypatch.setattr(d1_pool, "_session_host_available", True)
+
+
+def _fake_connection(host, port, db=0):
+    from types import SimpleNamespace
+
+    kwargs = {"host": host, "port": port, "db": db}
+    return SimpleNamespace(
+        _client=SimpleNamespace(connection_pool=SimpleNamespace(connection_kwargs=kwargs)), _prefix=PREFIX
+    )
+
+
+def test_same_redis_detection():
+    assert handoff.same_redis(_fake_connection("127.0.0.1", 16379), _fake_connection("127.0.0.1", 16379)) is True
+    assert handoff.same_redis(_fake_connection("127.0.0.1", 6379), _fake_connection("127.0.0.1", 16379)) is False
+    assert handoff.same_redis(_fake_connection("127.0.0.1", 6379, 0), _fake_connection("127.0.0.1", 6379, 1)) is False
+
+
+def test_handoff_refuses_when_source_and_target_are_the_same_redis(database, hosts, capsys):
+    """Chế độ dùng chung Redis qua tunnel: không chép, không xoá phiên ở nguồn (sẽ xoá luôn phiên đích)."""
+    same = _fake_connection("127.0.0.1", 16379)
+    assert handoff.run_handoff(ACCOUNT, "vps", same, _fake_connection("127.0.0.1", 16379), dry_run=False) == 2
+    assert "same Redis" in capsys.readouterr().out
+    assert database == []

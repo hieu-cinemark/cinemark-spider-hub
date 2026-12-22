@@ -84,6 +84,7 @@ def _write_atomic(path: str, outcome: dict[str, Any]) -> None:
 
 class CrawlOutcome:
     """Ghi nhận kết quả thu thập ở lớp tích hợp với Scrapy."""
+
     def __init__(self, crawler: Any, path: str) -> None:
         """Khởi tạo `CrawlOutcome`."""
         self._stats = crawler.stats

@@ -123,6 +123,21 @@ def describe_ttl(ttl_ms: int | None) -> str:
     return f"ttl {ttl_ms // 1000}s"
 
 
+def same_redis(first: Any, second: Any) -> bool:
+    """True khi hai RedisCache trỏ vào CÙNG một Redis (cùng host, port, db, prefix) - chế độ Mac và VPS dùng chung Redis qua tunnel.
+    Không đọc được thông tin kết nối thì coi là khác (không chặn nhầm)."""
+
+    def identity(cache: Any) -> tuple | None:
+        try:
+            kwargs = cache._client.connection_pool.connection_kwargs
+            return (str(kwargs.get("host")), int(kwargs.get("port", 6379)), int(kwargs.get("db", 0)), cache._prefix)
+        except AttributeError, TypeError, ValueError:
+            return None
+
+    first_id = identity(first)
+    return first_id is not None and first_id == identity(second)
+
+
 def make_cache(host: str, port: int, password: str | None, db: int) -> RedisCache:
     """RedisCache tới một Redis chỉ định rõ (không đọc biến môi trường REDIS_*)."""
     return RedisCache(host=host, port=port, db=db, password=password)
@@ -176,6 +191,14 @@ def release_owner(account: str, source: Any, *, dry_run: bool) -> int:
 
 def run_handoff(account: str, to_host: str, source: Any, target: Any, *, dry_run: bool) -> int:
     """Chuyển phiên `account` từ Redis `source` sang `target`. Trả mã thoát (0 = xong / dry-run thành công)."""
+    if same_redis(source, target):
+        # Mac và VPS dùng chung một Redis (tunnel): không có gì để chép, và bước "xoá phiên ở nguồn" sẽ xoá luôn phiên vừa chép.
+        print(
+            "REFUSED: source and target are the same Redis (shared tunnel mode) - copying would be a no-op and deleting the "
+            "source session would delete the target's. Switch the owner only: stop the account on the old machine, then "
+            "use --release (next machine to use it claims it)."
+        )
+        return 2
     mode = "DRY-RUN" if dry_run else "HANDOFF"
     print(f"[{mode}] account {account} -> host {to_host}")
 

@@ -60,6 +60,8 @@ class _Held:
     cache: Any
     key: str
     value: dict[str, Any]
+    platform: str = ""
+    account: str = ""
     count: int = 1
     lost: bool = False
     stop: threading.Event = field(default_factory=threading.Event)
@@ -127,7 +129,7 @@ def acquire(platform: str, account_key: str | None, operation: str, cache: Redis
             raise AccountBusyError(
                 f"{platform}: account {ident[1]!r} is busy ({(current or {}).get('operation', 'unknown')}) - not opening it for {operation}."
             )
-        held = _Held(cache=cache, key=key, value=value)
+        held = _Held(cache=cache, key=key, value=value, platform=ident[0], account=ident[1])
         _held[ident] = held
     threading.Thread(target=_renew_loop, args=(held,), daemon=True, name=f"lease-{ident[1]}").start()
 
@@ -153,8 +155,33 @@ def release(platform: str, account_key: str | None) -> None:
     _drop(held)
 
 
+def _final_cookie_sync(held: _Held) -> None:
+    """Facebook: ghi cookie xoay lần cuối về DB trước khi nhả lease (cookie xoay trong khoảng chờ của cookie_db_sync sẽ không mất).
+    Chỉ chạy khi lease vẫn là của mình (kiểm lại trên Redis, vì cờ `lost` có thể trễ tới một nhịp gia hạn) và giới hạn
+    FINAL_SYNC_TIMEOUT_SECONDS trong luồng nền để thoát tiến trình không bị treo. Không bao giờ ném lỗi."""
+    if held.platform != "facebook" or held.lost:
+        return
+
+    def work() -> None:
+        try:
+            if held.cache.get(held.key) != held.value:
+                return
+            from social_crawler.accounts import cookie_db_sync
+
+            cookie_db_sync.sync_final(held.cache, held.account)
+        except Exception:  # noqa: BLE001, S110 - đồng bộ cuối chỉ là cố gắng tối đa
+            pass
+
+    from social_crawler.accounts import cookie_db_sync
+
+    worker = threading.Thread(target=work, daemon=True, name=f"final-sync-{held.account}")
+    worker.start()
+    worker.join(cookie_db_sync.FINAL_SYNC_TIMEOUT_SECONDS)
+
+
 def _drop(held: _Held) -> None:
     held.stop.set()
+    _final_cookie_sync(held)
     # Chỉ xoá khi còn đúng là của mình: lease đã hết hạn và người khác nhận thì không đụng tới.
     held.cache.delete_if_equals(held.key, held.value)
 

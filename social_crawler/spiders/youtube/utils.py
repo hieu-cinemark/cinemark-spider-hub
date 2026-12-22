@@ -21,7 +21,7 @@ _NUM_RE = re.compile(r"(\d[\d.,]*)\s*(nghìn|triệu|tỷ|tr|n|k|m|b)?(?![\w])",
 
 
 def parse_view_count(text) -> int:
-    """"426.197 lượt xem" -> 426197, "1,7 N lượt xem" -> 1700, "1,2 Tr" -> 1200000, "2,042" -> 2042, "1.7K" -> 1700.
+    """ "426.197 lượt xem" -> 426197, "1,7 N lượt xem" -> 1700, "1,2 Tr" -> 1200000, "2,042" -> 2042, "1.7K" -> 1700.
 
     Args:
         text: Văn bản đầu vào.
@@ -86,7 +86,7 @@ _REL_UNITS = (
 
 
 def parse_relative_time(text: str | None, now: float | None = None) -> int | None:
-    """"17 giờ trước" / "2 days ago" / "1 tháng trước (đã chỉnh sửa)" -> epoch ước lượng, None khi không đọc được. Kết quả
+    """ "17 giờ trước" / "2 days ago" / "1 tháng trước (đã chỉnh sửa)" -> epoch ước lượng, None khi không đọc được. Kết quả
     tìm kiếm và bình luận chỉ có dạng tương đối; ngày đăng chính xác của video lấy từ API player (detail.get_video_meta).
 
     Args:

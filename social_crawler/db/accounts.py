@@ -208,10 +208,10 @@ def set_session_host(platform: str, key: str, host: str | None) -> bool:
     return d1_pool.set_session_host(platform, (key or "").strip(), host)
 
 
-def update_account_cookie(platform: str, row_id: int, cookie: str) -> bool:
+def update_account_cookie(platform: str, row_id: int, cookie: str, owner_host: str | None = None) -> bool:
     """Chỉ ghi đè cột cookie của một dòng - dùng khi import cookie TikTok trước khi bước bắt
-    danh tính tiếp theo điền device_id/odin_id."""
-    updated = d1_pool.update_account_cookie(platform, row_id, cookie)
+    danh tính tiếp theo điền device_id/odin_id. `owner_host` (Facebook): chỉ ghi khi phiên không thuộc máy khác."""
+    updated = d1_pool.update_account_cookie(platform, row_id, cookie, owner_host)
     if updated:
         logger.info("account_cookie_updated", platform=platform, row_id=row_id)
     else:

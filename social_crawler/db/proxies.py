@@ -14,6 +14,7 @@ logger = get_logger(__name__)
 
 class ProxyRow(TypedDict):
     """Bản ghi cấu hình và trạng thái của một proxy."""
+
     id: int
     url: str
     username: str

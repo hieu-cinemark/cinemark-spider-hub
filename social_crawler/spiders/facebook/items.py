@@ -5,6 +5,7 @@ from typing import Any
 @dataclass
 class FacebookPostItem:
     """Bài viết Facebook đã chuẩn hoá cho pipeline thu thập."""
+
     query: str
     post_id: str | None = None
     url: str | None = None
@@ -30,6 +31,7 @@ class FacebookPostItem:
 @dataclass
 class FacebookEntityItem:
     """Kênh hoặc thực thể Facebook đã chuẩn hoá cho pipeline thu thập."""
+
     query: str
     type: str | None = None
     id: str | None = None
@@ -40,6 +42,7 @@ class FacebookEntityItem:
 @dataclass
 class FacebookCommentItem:
     """Bình luận Facebook đã chuẩn hoá cho pipeline thu thập."""
+
     post_id: str
     comment_id: str | None = None
     legacy_comment_id: str | None = None

@@ -13,7 +13,9 @@ from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
     # hệ thống
+    "instance_env_not_configured": "Chưa đặt CRAWLER_INSTANCE_ID / FACEBOOK_SESSION_HOST (tên máy mặc định có thể đổi)",
     "json_decode_skipped": "Bỏ qua một bản ghi JSON hỏng",
+    "processing_lists_of_other_instances": "Có danh sách job đang chạy còn mục của instance khác (xem scripts/recover_processing.py)",
     # tài khoản
     "account_acquired": "Đã nhận tài khoản cho job",
     "account_checkpoint_suspected": "Nghi tài khoản bị checkpoint (chưa tắt được)",
@@ -140,6 +142,7 @@ MESSAGES: dict[str, str] = {
     "db_session_host_column_missing": "DB: chưa có cột session_host (chưa áp migration), tạm không khoá phiên theo máy",
     "db_session_setup_blocked_failed": "DB: lỗi ghi trạng thái khởi tạo phiên bị chặn",
     "db_update_account_cookie_failed": "DB: lỗi cập nhật cookie tài khoản",
+    "db_update_account_cookie_not_owner": "DB: không ghi cookie vì phiên thuộc máy khác",
     "db_update_tiktok_identity_failed": "DB: lỗi cập nhật danh tính TikTok",
     # cào sâu / lỗi dồn
     "deep_job_planned": "Đã lên kế hoạch job cào sâu",
@@ -208,7 +211,9 @@ MESSAGES: dict[str, str] = {
     "hourly_cap_pausing": "Chạm trần request theo giờ, tạm dừng",
     "hourly_cap_resumed": "Hết giờ cũ, tiếp tục",
     "idle_request_error": "Lỗi ở job chạy khi rảnh",
+    "idle_request_gave_up": "Job chạy khi rảnh bỏ cuộc sau nhiều lần thử",
     "idle_request_rejected": "Job chạy khi rảnh bị từ chối",
+    "idle_request_requeued": "Job chạy khi rảnh được xếp lại hàng",
     "idle_request_started": "Bắt đầu job chạy khi rảnh",
     "idle_requests_recovered": "Đã khôi phục các job chạy khi rảnh",
     "imported_cookie_from_account": "Đã nhập cookie từ tài khoản",
@@ -474,6 +479,8 @@ MESSAGES: dict[str, str] = {
     "tiktok_lane_started": "TikTok: làn đã chạy",
     "tiktok_limit_changed": "TikTok: đổi số job chạy cùng lúc",
     "tiktok_limit_read_failed": "TikTok: không đọc được số job chạy cùng lúc, giữ giá trị cũ",
+    "tiktok_lock_lost": "TikTok: khoá độc quyền của job không còn là của làn này, ngừng gia hạn",
+    "tiktok_lock_renew_failed": "TikTok: không gia hạn được khoá độc quyền của job",
     "tiktok_no_logged_in_account": "TikTok: không có tài khoản đã đăng nhập",
     "tiktok_probe_budget_spent": "TikTok: hết ngân sách thăm dò",
     "tiktok_probe_empty_body": "TikTok: thăm dò gặp body rỗng, thử bước nhảy kế",

@@ -46,6 +46,7 @@ logger = get_logger(__name__)
 @dataclass
 class PublicPage:
     """Dữ liệu chuẩn hoá của trang Facebook công khai."""
+
     status: str  # ok | unavailable | login_redirect | no_data | timeout | http_error
     http_status: int
     info: dict[str, Any] = field(default_factory=dict)

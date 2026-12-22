@@ -396,3 +396,33 @@ def test_session_host_claim_is_atomic_and_set_overrides(db, monkeypatch):
     assert d1_pool.get_session_host("facebook", "a1@x.com") == "vps"
     assert d1_pool.set_session_host("facebook", "a1@x.com", None) is True
     assert d1_pool.claim_session_host("facebook", "a1@x.com", "vps") is True
+
+
+def _cookie_of(db, account_id):
+    return db.execute("SELECT cookie FROM platform_accounts WHERE account_id = ?", (account_id,)).fetchone()[0]
+
+
+def test_update_cookie_is_guarded_by_session_owner(db, monkeypatch, caplog):
+    """Máy không phải chủ phiên không được ghi cookie về DB; chủ hoặc phiên chưa ai nhận thì ghi được."""
+    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    add_account(db, "a1", cookie="old", session_host="mac")
+    row_id = db.execute("SELECT id FROM platform_accounts WHERE account_id = 'a1'").fetchone()[0]
+
+    assert d1_pool.update_account_cookie("facebook", row_id, "from-vps", "vps") is False
+    assert _cookie_of(db, "a1") == "old"
+    assert d1_pool.update_account_cookie("facebook", row_id, "from-mac", "mac") is True
+    assert _cookie_of(db, "a1") == "from-mac"
+
+    d1_pool.set_session_host("facebook", "a1@x.com", None)
+    assert d1_pool.update_account_cookie("facebook", row_id, "unclaimed", "vps") is True
+    d1_pool.set_session_host("facebook", "a1@x.com", "")
+    assert d1_pool.update_account_cookie("facebook", row_id, "blank-owner", "vps") is True
+
+
+def test_update_cookie_without_owner_host_keeps_old_behaviour(db, monkeypatch):
+    """TikTok không có khoá phiên theo máy: không truyền owner_host thì ghi bất kể session_host."""
+    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    add_account(db, "t1", platform="tiktok", cookie="old", session_host="mac")
+    row_id = db.execute("SELECT id FROM platform_accounts WHERE account_id = 't1'").fetchone()[0]
+    assert d1_pool.update_account_cookie("tiktok", row_id, "new") is True
+    assert _cookie_of(db, "t1") == "new"

@@ -187,6 +187,14 @@ class RedisCache:
         except redis.RedisError as exc:
             self._log_op_failed("lrem", processing_key, exc)
 
+    def list_length(self, key: str) -> int:
+        """Số phần tử của danh sách Redis `key`; Redis lỗi -> 0."""
+        try:
+            return int(self._client.llen(self._key(key)))
+        except redis.RedisError as exc:
+            self._log_op_failed("llen", key, exc)
+            return 0
+
     def lrange_json(self, key: str) -> list[Any]:
         """Đọc một đoạn danh sách Redis và giải mã các mục JSON."""
         items = []

@@ -24,6 +24,7 @@ _CHROME_VERSION = re.compile(r"\bChrome/(\d+)\.\d+\.(\d+)\.\d+")
 @dataclass
 class CookieAssessment:
     """Kết quả đánh giá tính đầy đủ của cookie cùng các vấn đề phát hiện."""
+
     problems: list[str] = field(default_factory=list)
     # Đưa vào dòng thời gian: không có giá trị cookie nào ở đây.
     facts: dict[str, Any] = field(default_factory=dict)
