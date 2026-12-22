@@ -184,3 +184,44 @@ def test_static_exit_cools_down_at_once(monkeypatch):
         asyncio.run(job.run_threads_channel({"page_url": "https://www.threads.com/@kenh"}))
     assert len(calls) == 3
     assert cache.get(job.COOLDOWN_KEY_TMPL.format(exit="proxy29"))
+
+
+class _FakeResponse:
+    def __init__(self, text: str, status_code: int = 200) -> None:
+        self.text = text
+        self.status_code = status_code
+
+
+class _FakeSession:
+    def __init__(self, response: _FakeResponse) -> None:
+        self.response = response
+
+    def post(self, *args, **kwargs):
+        return self.response
+
+
+def _client_returning(text: str):
+    from social_crawler.spiders.threads.public.client import ThreadsPublicClient
+
+    client = ThreadsPublicClient()
+    client.session = _FakeSession(_FakeResponse(text))
+    return client
+
+
+def test_graphql_rate_limit_counts_as_blocked():
+    """21/12/2026: Threads trả HTTP 200 + errors "Rate limit exceeded" khi IP bị giới hạn - phải là bị chặn để lối ra được nghỉ."""
+    body = '{"errors":[{"message":"Rate limit exceeded","severity":"CRITICAL","code":1675004}]}'
+    client = _client_returning(body)
+    with pytest.raises(ThreadsPublicBlocked):
+        client.graphql("BarcelonaUsernameHovercardImplDirectQuery", username="abc")
+
+
+def test_graphql_other_errors_stay_retryable():
+    """Lỗi khác (execution error) vẫn là ThreadsPublicError thường, không làm lối ra nghỉ."""
+    from social_crawler.spiders.threads.public.client import ThreadsPublicError
+
+    body = '{"errors":[{"message":"execution error","severity":"CRITICAL"}]}'
+    client = _client_returning(body)
+    with pytest.raises(ThreadsPublicError) as caught:
+        client.graphql("BarcelonaUsernameHovercardImplDirectQuery", username="abc")
+    assert not isinstance(caught.value, ThreadsPublicBlocked)

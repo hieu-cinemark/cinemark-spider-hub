@@ -134,7 +134,7 @@ class ThreadsPublicError(RuntimeError):
 
 
 class ThreadsPublicBlocked(ThreadsPublicError):
-    """401/403/429 hoặc HTML thay vì JSON: IP này đang bị chặn - đổi proxy/IP."""
+    """401/403/429, HTML thay vì JSON, hoặc errors "Rate limit exceeded": IP này đang bị chặn - đổi proxy/IP."""
 
 
 def _token(n: int) -> str:
@@ -215,7 +215,12 @@ class ThreadsPublicClient:
         payload = json.loads(text)
         data = payload.get("data")
         if data is None:
-            raise ThreadsPublicError(f"{name} returned no data: {str(payload.get('errors'))[:200]}")
+            errors_text = str(payload.get("errors"))
+            # 21/12/2026: Threads giới hạn tốc độ theo IP bằng HTTP 200 + errors "Rate limit exceeded" (code 1675004).
+            # Coi như bị chặn để lối ra được nghỉ và job nằm lại hàng đợi, thay vì đánh failed cả hàng đợi.
+            if "Rate limit exceeded" in errors_text or "1675004" in errors_text:
+                raise ThreadsPublicBlocked(f"{name} rate limited: {errors_text[:200]}")
+            raise ThreadsPublicError(f"{name} returned no data: {errors_text[:200]}")
         return data
 
     def user_by_username(self, username: str) -> dict[str, Any] | None:
