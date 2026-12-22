@@ -91,7 +91,7 @@ Tắt lịch cào là ngừng xếp các lượt crawl theo lịch. Các lượt
   bình luận, `threads_job_pause_*` (10-30) cho Threads.
 - Job tìm kiếm chờ quá `facebook_stale_job_hours` (6; làn bài mới 3, làn đào 2) thì bỏ, lượt sau xếp lại.
 
-**Trang nguồn:** đọc không đăng nhập qua job `public_page` (proxy công khai); đường đọc bảng tin bằng tài khoản (`page_feed`) đã bỏ ngày 17/11/2026.
+**Trang nguồn:** đọc không đăng nhập qua job `public_page` (proxy công khai); đường đọc bảng tin bằng tài khoản (`page_feed`) đã bỏ ngày 17/11/2026 và được khôi phục 22/12/2026, chỉ chạy trên Mac (mục "Khôi phục page_feed" cuối file).
 
 ## 5. Proxy và IP
 
@@ -158,6 +158,7 @@ cả nhóm. Mỗi tài khoản dùng một cửa sổ riêng tư mới hoặc m�
 | `META_WARNING_REST_HOURS` | 12 | |
 | `FACEBOOK_BROWSER_DIRECT` | tắt | 1 = bootstrap mở trình duyệt không proxy, chỉ để thử trên máy người vận hành |
 | `FB_PAGE_FEED_TIME_FILTER` | 1 | 0 = lật bảng tin trang như cũ |
+| `FACEBOOK_PAGE_FEED_LOCAL` | tắt | 1 = máy này được chạy job `page_feed`. `scripts/run_facebook_local.sh` đặt sẵn; VPS không đặt |
 | `BROWSER_CHROMIUM_CHANNEL` | chromium | Rỗng = headless shell (lộ dấu bot) |
 
 ### Ghi chú deploy: lane TikTok động (thay đổi mặc định)
@@ -225,3 +226,85 @@ Script chép storage_state, browser_identity, session_cache, comments_query, rep
 `http_refresh_failed` / `protocol_pause` / `empty_node` / `cookie_db_sync` ở đích, ghi cookie mới nhất về D1 một lần, đặt
 `session_host` = máy đích rồi xoá phiên ở nguồn (ghi D1 lỗi thì giữ nguyên phiên ở nguồn). Mật khẩu Redis đích:
 `--to-redis-password` hoặc `HANDOFF_TO_REDIS_PASSWORD`. Chuyển ngược lại: chạy từ máy đang giữ phiên, đích là Redis của máy kia.
+
+## Cào Facebook có tài khoản trên VPS (20/12/2026)
+
+Cách đang chạy: consumer Facebook có tài khoản chạy trên VPS, **1 làn, 1 tài khoản**. Không bootstrap trên VPS: không mở
+trình duyệt, không đăng nhập. Phiên được dựng bằng HTTP từ cookie trong D1 (`consumer/sessions.ensure_facebook_session`).
+Dựng không được thì job bị bỏ qua, consumer không mở trình duyệt.
+
+**Bật trên VPS** (`/opt/spider-hub/.env`, sao lưu trước khi sửa):
+```
+CRAWLER_PLATFORMS=facebook,facebook_public,threads,tiktok,youtube
+FACEBOOK_LANES=1
+```
+rồi chạy `systemctl restart spider-hub-crawl`. Muốn tắt thì bỏ `facebook` khỏi `CRAWLER_PLATFORMS`. Giữ lại `facebook_public`:
+đó là đường cào công khai (bình luận ẩn danh, trang nguồn) với topic và group riêng.
+
+**Trước khi bật:**
+1. Thử tài khoản bằng một GET trang chủ (không proxy, không ghi DB). Dùng được khi trả 200, `USER_ID` khớp `account_id` và có
+   `fb_dtsg`. Bị chuyển tới `/checkpoint/...` thì phải xác minh tay trong trình duyệt hoặc xoá tài khoản, đừng để nó bật.
+2. Chỉ bật đúng tài khoản sẽ dùng, tắt các tài khoản Facebook khác. Làn nhận bất kỳ tài khoản nào đang bật và dùng được.
+3. Chuyển phiên sang VPS bằng `scripts.handoff_session` (mục trên), đích là `hostname` của VPS. Kiểm tra `.env` của VPS
+   không đặt `FACEBOOK_SESSION_HOST` khác giá trị đó.
+4. Bỏ job cũ: group `spider-hub.crawl-requests.facebook` phải ở trạng thái Empty, rồi đưa offset về cuối topic, ví dụ
+   `kafka-consumer-groups.sh --group spider-hub.crawl-requests.facebook --topic crawl_requests --reset-offsets --to-latest --execute`.
+   Không làm thì consumer chạy lại cả job đã cũ (job tìm kiếm quá hạn mới tự bị bỏ).
+
+**Hạn mức an toàn đang dùng** (dashboard › Settings › Proxy; spider-hub đọc lại sau khoảng 60 giây):
+
+| Khoá | Giá trị |
+|---|---|
+| `meta_quiet_hours` | 23:00-06:30 |
+| `fb_daily_request_cap` / `fb_hourly_request_cap` | 150 / 25 |
+| `fb_restart_daily_caps` | 60,100,150 (tài khoản nghỉ từ 3 ngày trở lên) |
+| `fb_new_account_ramp` | 0.2,0.4,0.7 (tài khoản chưa cào lần nào) |
+| `fb_run_max_requests` / `fb_run_rest_seconds` | 50 / 1200 |
+| `facebook_job_pause_min/max_seconds` | 45 / 120 |
+| `fb_cap_rest_until`, `fb_budget_periods` | 06:30 · 06:30,12:00,18:00 |
+| Lịch cào `crawl_schedules` facebook | 09:30, 15:30, 20:30 |
+
+Cờ `FACEBOOK_BACKGROUND_CRAWL_ENABLED` của cinemark-api để false, nên không có lượt đào bài cũ mỗi giờ.
+
+**Kiểm tra sau khi bật** (Redis của VPS qua tunnel):
+- Group Kafka ở trạng thái `Stable` với 1 thành viên.
+- `facebook:lane:<máy>:0:account` = tài khoản đang dùng.
+- Mỗi job có `fb_request_budget:<ngày>:<tài khoản>` và `facebook_request_hour:<giờ>:<tài khoản>` tăng dần.
+- `account_events` có `session_reloaded_from_db` / `session_opened`, không có `checkpoint` hay `logged_out`.
+- Lần thử đầu nên gửi một job nhỏ (`max_pages=2`, `recent_post=True`). Lần thử 20/12/2026 dùng 7 request qua proxy #55.
+
+**Hiểu đúng dashboard:**
+- "paused" trên dòng `crawl_requests · spider-hub.crawl-requests.facebook` nghĩa là group **không có consumer**. Đây không
+  phải lỗi proxy.
+- Topic `crawl_requests` dùng chung cho mọi nền tảng. Khi consumer Facebook tắt, số tồn của dòng này đếm cả job
+  Threads/TikTok/YouTube đã chạy xong ở group khác, nên con số đó không phải số job Facebook đang chờ.
+- Proxy thừa không giúp được gì khi thiếu tài khoản: mỗi tài khoản chỉ đi qua một proxy tại một thời điểm.
+
+## Khôi phục page_feed (22/12/2026)
+
+Job `page_feed` (cào bảng tin một Page bằng tài khoản, spider `facebook_page_feed`) được bật lại. Tham số: `page_url`, `page_id`,
+`keyword_id`, `max_pages`, `since_days`, `dedupe`. Bài gửi lên `raw_posts` với `source="page"`, `source_page` như trước. Không còn
+cào tab Reels.
+
+**Chỉ chạy trên Mac.** cinemark-api gửi như mọi job qua topic `crawl_requests` (group `spider-hub.crawl-requests.facebook`). VPS cũng
+có `facebook` trong `CRAWLER_PLATFORMS` nên có thể nhận message đó; máy không đặt `FACEBOOK_PAGE_FEED_LOCAL=1` không chạy mà chuyển
+job sang Redis `crawl_local:facebook` rồi ack (Redis lỗi thì không ack, Kafka giao lại). Mac (`scripts/run_facebook_local.sh` đặt
+`FACEBOOK_PAGE_FEED_LOCAL=1`) chạy thẳng job từ Kafka và xả `crawl_local:facebook` mỗi vòng, ngay sau làn ưu tiên; khởi động thì trả job
+dở (`crawl_local:facebook:processing`) về hàng đợi. Mac tắt thì job nằm yên trong Redis tới khi Mac chạy lại (không mất, không hết hạn).
+Không có công tắc `facebook_account_page_feed` ở proxy_settings nữa: muốn tắt thì đừng chạy script Mac (hoặc bỏ cờ).
+
+**TODO - chưa thử với Facebook thật.** Ngày 13/11/2026 Facebook đổi biến của `ProfileCometTimelineFeedRefetchQuery` và bản cũ chết ở
+request đầu. Công thức (doc_id + variables_template) KHÔNG nằm trong code mà ở Redis `facebook:page_feed_query:<tài khoản>`; thiếu thì
+`sdk_fallback.ensure_recipe` dựng từ mẫu của thư viện `facebook_gql_scraper` (có thể đã cũ). Cách bắt lại và thử:
+1. Xoá key `facebook:page_feed_query:<tài khoản>` trong Redis (`ensure_recipe` không dựng lại khi key còn), rồi dựng lại: `python -m social_crawler.spiders.facebook.auth.sdk_fallback --account <tài khoản> --feature page_feed`
+   (không mở trình duyệt; chỉ tải bundle để lấy doc_id).
+2. Nếu Facebook vẫn từ chối (log `graphql_error_unclassified` / `page_feed_time_filter_rejected` / lỗi `missing_required_variable_value`):
+   mở một Page trong Chrome đã đăng nhập, DevTools > Network > lọc `graphql`, cuộn bảng tin tới khi thấy request
+   `ProfileCometTimelineFeedRefetchQuery`, lấy `doc_id` và `variables`, rồi ghi vào Redis (qua tunnel của script Mac):
+   `RedisCache().set("facebook:page_feed_query:<tài khoản>", {"doc_id": "...", "fb_api_req_friendly_name": "ProfileCometTimelineFeedRefetchQuery",
+   "variables_template": {...variables...}}, ttl_seconds=...)`. Đặt `id` và `cursor` trong `variables_template` về `null`; code ghi đè
+   `id`, `cursor`, `count`. Khi `variables` có thêm khoá `__relay_internal__pv__*` mới thì giữ nguyên, đó chính là phần Facebook đã đổi.
+3. Thử nhỏ trước, một tài khoản, `max_pages=2`, `dedupe=false`: `scrapy crawl facebook_page_feed -a page_url="https://www.facebook.com/<trang>" -a max_pages=2 -a dry_run=true`
+   (dry_run chỉ ghi log từng bài, không gửi Kafka) rồi mới gửi job thật `max_pages=2` qua `crawl_requests`. Mỗi lượt tốn vài request của tài khoản
+   (xem hạn mức ở mục trên).
+Chưa có công cụ bắt công thức tự động (bootstrap `--page-url` đã bỏ cùng ngày 17/11/2026); nếu bắt tay thấy phiền thì thêm lại là việc riêng.
