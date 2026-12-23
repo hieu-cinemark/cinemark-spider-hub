@@ -318,6 +318,58 @@ def test_public_hold_keeps_the_queue_and_rewinds_anything_fetched(monkeypatch):
     asyncio.run(gates.wait_out_public_hold(None, "facebook"))
 
 
+def test_long_public_hold_realerts_every_six_hours_with_duration(monkeypatch):
+    from social_crawler.consumer import gates
+
+    consumer = SimpleNamespace(
+        assignment=lambda: set(), pause=Mock(), resume=Mock(), getmany=AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(gates, "is_platform_draining", lambda platform: False)
+    # Mỗi vòng poll đồng hồ nhảy 2 giờ: lần gọi đầu (lúc bắt đầu giữ) = 0, rồi 2h, 4h, 6h, 8h, 10h, 12h.
+    clock = iter([0, 2 * 3600, 4 * 3600, 6 * 3600, 8 * 3600, 10 * 3600, 12 * 3600, 14 * 3600])
+    monkeypatch.setattr(gates, "_monotonic", lambda: next(clock))
+    reasons = iter(["proxy_unavailable"] * 7 + [None])
+    monkeypatch.setattr(gates, "_public_hold_reason", lambda: next(reasons))
+    error = Mock()
+    monkeypatch.setattr(gates.logger, "error", error)
+    monkeypatch.setattr(gates.logger, "info", Mock())
+
+    asyncio.run(gates.wait_out_public_hold(consumer, "facebook_public"))
+
+    events = [call.args[0] for call in error.call_args_list]
+    assert events == [
+        "public_comments_queue_held",
+        "public_comments_queue_still_held",
+        "public_comments_queue_still_held",
+    ]
+    repeats = [call.kwargs for call in error.call_args_list[1:]]
+    assert repeats == [
+        {"reason": "proxy_unavailable", "held_seconds": 6 * 3600},
+        {"reason": "proxy_unavailable", "held_seconds": 12 * 3600},
+    ]
+
+
+def test_short_public_hold_does_not_realert(monkeypatch):
+    from social_crawler.consumer import gates
+
+    consumer = SimpleNamespace(
+        assignment=lambda: set(), pause=Mock(), resume=Mock(), getmany=AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(gates, "is_platform_draining", lambda platform: False)
+    clock = iter([0, 600, 1200])
+    monkeypatch.setattr(gates, "_monotonic", lambda: next(clock))
+    reasons = iter(["cooldown", "cooldown", None])
+    monkeypatch.setattr(gates, "_public_hold_reason", lambda: next(reasons))
+    info = Mock()
+    monkeypatch.setattr(gates.logger, "info", info)
+    monkeypatch.setattr(gates.logger, "error", Mock())
+
+    asyncio.run(gates.wait_out_public_hold(consumer, "facebook_public"))
+
+    events = [call.args[0] for call in info.call_args_list]
+    assert "public_comments_queue_still_held" not in events
+
+
 def test_stop_releases_the_public_hold_so_jobs_can_be_skipped(monkeypatch):
     from social_crawler.consumer import gates, loop, queues
 

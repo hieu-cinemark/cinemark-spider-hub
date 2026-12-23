@@ -226,6 +226,15 @@ def _public_hold_reason() -> str | None:
     return queue_hold_reason() or ("search_priority" if facebook_search_waiting() else None)
 
 
+# Chu kỳ báo lại khi hàng đợi bình luận công khai vẫn bị giữ.
+PUBLIC_HOLD_REALERT_SECONDS = 6 * 3600
+
+
+def _monotonic() -> float:
+    """Đồng hồ đơn điệu cho vòng giữ hàng đợi (tách ra để test giả lập thời gian mà không đụng event loop)."""
+    return time.monotonic()
+
+
 async def wait_out_public_hold(consumer: AIOKafkaConsumer, platform: str) -> None:
     """Comment ẩn danh (03/11/2026): proxy công khai đang cooldown / hết hạn mức ngày / không dùng được thì mọi job đều hỏng
     ngay - giữ nguyên hàng đợi tới khi hết, thay vì đốt cả hàng thành "failed". Vẫn poll để giữ chỗ trong group; rebalance có
@@ -236,12 +245,28 @@ async def wait_out_public_hold(consumer: AIOKafkaConsumer, platform: str) -> Non
     if not reason:
         return
     # warning trở lên tự gửi Telegram: chỉ proxy hỏng mới cần người xử lý, cooldown / hết hạn mức tự hết.
-    (logger.error if reason == "proxy_unavailable" else logger.info)("public_comments_queue_held", reason=reason)
+    if reason == "proxy_unavailable":
+        logger.error("public_comments_queue_held", reason=reason)
+    else:
+        logger.info("public_comments_queue_held", reason=reason)
+    held_since = _monotonic()
+    last_alert = held_since
     consumer.pause(*consumer.assignment())
     try:
         while reason and not is_platform_draining("facebook"):
             await poll_paused(consumer, PUBLIC_HOLD_POLL_MS)
             reason = await asyncio.to_thread(_public_hold_reason)
+            now = _monotonic()
+            # Giữ kéo dài (sự cố 21/12/2026: proxy bị xoá, hàng đợi đứng nhiều ngày mà chỉ báo đúng một lần lúc đầu): cứ mỗi
+            # PUBLIC_HOLD_REALERT_SECONDS báo lại kèm lý do và đã giữ bao lâu.
+            if reason and now - last_alert >= PUBLIC_HOLD_REALERT_SECONDS:
+                last_alert = now
+                held_seconds = int(now - held_since)
+
+                if reason == "proxy_unavailable":
+                    logger.error("public_comments_queue_still_held", reason=reason, held_seconds=held_seconds)
+                else:
+                    logger.info("public_comments_queue_still_held", reason=reason, held_seconds=held_seconds)
     finally:
         consumer.resume(*consumer.assignment())
     logger.info("public_comments_queue_resumed")
