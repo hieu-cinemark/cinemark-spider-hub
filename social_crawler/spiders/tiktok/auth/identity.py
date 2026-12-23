@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, unquote, urlparse
 
-from social_crawler.spiders.facebook.auth.cookies import parse_cookie_header as parse_raw_cookie_header
+from social_crawler.spiders.common.session_state import parse_cookie_header
 
 ITEM_LIST_PATH = "/api/challenge/item_list/"
 
@@ -33,7 +33,7 @@ def _quoted_cli_arg(text: str, flag: str) -> str | None:
 
 def odin_from_multi_sids(cookie: str | None) -> str | None:
     """multi_sids là `{odinId}:{sessionid}` (đã URL-encode)."""
-    names = parse_raw_cookie_header(cookie or "")
+    names = parse_cookie_header(cookie or "")
     raw = unquote(names.get("multi_sids") or "")
     prefix = raw.split(":", 1)[0].strip()
     return prefix if is_trusted_device_id(prefix) else None

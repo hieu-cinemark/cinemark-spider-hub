@@ -9,6 +9,7 @@ import pytest
 from social_crawler.consumer import gates, loop
 from social_crawler.consumer.common import CrawlJobSkipped
 from social_crawler.consumer.jobs import search as search_job
+from social_crawler.db.knobs import knob
 from social_crawler.runtime import deep_cursor, search_budget
 from social_crawler.spiders.common.comet_errors import RequestBudgetExceeded
 from social_crawler.spiders.common.comet_graphql_client import CometGraphQLClient
@@ -95,7 +96,9 @@ def test_backfill_starts_after_the_recent_resweep_range(monkeypatch):
     job = deep_cursor.next_job("kw_1", "2026-10-23", TODAY, FakeCache())
     assert job["kind"] == "backfill"
     assert job["end"] == TODAY - timedelta(days=deep_cursor.RESWEEP_DAYS)
-    assert (job["end"] - job["start"]).days + 1 == deep_cursor.WINDOW_DAYS * deep_cursor.WINDOWS_PER_JOB
+    assert (job["end"] - job["start"]).days + 1 == knob("facebook_deep_window_days") * knob(
+        "facebook_deep_windows_per_job"
+    )
 
 
 def test_backfill_walks_back_and_never_repeats_a_window(monkeypatch):
@@ -111,7 +114,7 @@ def test_done_after_consecutive_empty_windows(monkeypatch):
     _no_resweep(monkeypatch)
     cache = FakeCache()
     start = TODAY - timedelta(days=30)
-    for i in range(deep_cursor.EMPTY_WINDOWS_DONE):
+    for i in range(knob("facebook_deep_empty_windows_done")):
         state = deep_cursor.window_done("kw_1", start - timedelta(days=7 * i), "2026-10-23", matched=0, cache=cache)
     assert state["done"]
     assert deep_cursor.next_job("kw_1", "2026-10-23", TODAY, cache) is None
@@ -128,7 +131,7 @@ def test_done_at_the_floor(monkeypatch):
     _no_resweep(monkeypatch)
     cache = FakeCache()
     floor = deep_cursor.floor_for("2026-10-23", TODAY)
-    assert floor == date(2026, 10, 23) - timedelta(days=deep_cursor.FLOOR_DAYS)
+    assert floor == date(2026, 10, 23) - timedelta(days=knob("facebook_deep_floor_days"))
     state = deep_cursor.window_done("kw_1", floor, "2026-10-23", matched=9, cache=cache)
     assert state["done"]
 
@@ -184,7 +187,7 @@ def test_deep_lane_args_follow_the_cursor(monkeypatch):
     assert _arg(args, "deep_kind") == "backfill"
     assert (_arg(args, "start_date"), _arg(args, "end_date")) == ("2026-09-01", "2026-09-14")
     assert _arg(args, "sweep_days") == "14"
-    assert _arg(args, "sweep_window_days") == str(deep_cursor.WINDOW_DAYS)
+    assert _arg(args, "sweep_window_days") == str(knob("facebook_deep_window_days"))
     assert _arg(args, "released_at") == "2026-10-23"
     assert _arg(args, "videos_pages") == "0"
 
@@ -347,7 +350,7 @@ def test_keyword_skipped_after_20_pages_without_new_posts_across_windows(monkeyp
     seen_post = {"post_id": "same", "message": "phim Chị Chị Em Em 3"}
     monkeypatch.setattr(search_mod, "extract_response", lambda response: ([seen_post], []))
     monkeypatch.setattr(search_mod, "find_page_info", lambda response: {"has_next_page": True, "end_cursor": "c"})
-    monkeypatch.setattr(search_mod, "MAX_CONSECUTIVE_EMPTY_NEW_PAGES", 20)
+    cfg("facebook_no_new_pages", 20)
 
     spider = search_mod.FacebookSearchSpider(query="Chị Chị Em Em 3", max_pages=15, dedupe="false")
     spider._seen_ids.add("same")  # mọi trang chỉ có bài đã thấy

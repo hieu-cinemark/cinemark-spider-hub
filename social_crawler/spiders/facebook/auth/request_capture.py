@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl
@@ -17,6 +16,7 @@ from urllib.parse import parse_qsl
 from patchright.sync_api import Request, Response
 
 from social_crawler.core.logger import get_logger
+from social_crawler.spiders.common.session_state import capture_requests
 
 logger = get_logger(__name__)
 
@@ -40,27 +40,13 @@ def capture_graphql_requests(
     on_response tuỳ chọn được gắn trong cùng khoảng thời gian (dùng bởi bootstrap comment để
     nhặt doc_id của PaginationQuery ra từ chunk JS của Relay khi Facebook không bao giờ thực
     sự bắn request GraphQL phân trang)."""
-    captured: list[Request] = []
 
-    def on_request(request: Request) -> None:
+    def is_graphql(request: Request) -> bool:
         if request.method != "POST" or "/api/graphql/" not in request.url:
-            return
-        if "doc_id=" in (request.post_data or ""):
-            captured.append(request)
+            return False
+        return "doc_id=" in (request.post_data or "")
 
-    page.on("request", on_request)
-    if on_response is not None:
-        page.on("response", on_response)
-    try:
-        trigger(page)
-        deadline = time.time() + timeout_s
-        while time.time() < deadline:
-            page.wait_for_timeout(250)
-    finally:
-        page.remove_listener("request", on_request)
-        if on_response is not None:
-            page.remove_listener("response", on_response)
-    return captured
+    return capture_requests(page, trigger, is_graphql, timeout_s, on_response)
 
 
 def scrape_comments_pagination_doc_id(response: Response, into: dict[str, str]) -> None:

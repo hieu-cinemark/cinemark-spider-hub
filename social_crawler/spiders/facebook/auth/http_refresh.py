@@ -201,10 +201,10 @@ def public_proxy(proxy_id: int | None = None):
     if proxy_id is None:
         proxy_id = int(get_setting("fb_public_discovery_proxy_id"))
     from social_crawler.constants import META_PLATFORMS
-    from social_crawler.db import d1_pool
+    from social_crawler.db import proxies
     from social_crawler.runtime.pool import build_proxy_url
 
-    row, meta = d1_pool.public_proxy_row(proxy_id)
+    row, meta = proxies.public_proxy_row(proxy_id)
     if not row:
         raise RuntimeError("Public discovery proxy is missing or disabled")
     # Không bao giờ mượn đường ra của tài khoản Meta: proxy facebook/threads, hay dòng khác trỏ cùng cổng với chúng.

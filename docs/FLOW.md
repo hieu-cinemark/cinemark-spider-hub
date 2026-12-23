@@ -50,7 +50,6 @@ xúc gì" nằm ở cinemark-api ([../../cinemark-api/docs/FLOW.md](../../cinema
 |---|---|---|---|
 | 0 | | Xong | Tính là hoàn thành |
 | 75 | `PROXY_EXHAUSTED_EXIT_CODE` | Hết proxy dùng được | Xếp lại, chờ proxy |
-| 76 | `SEARCH_PAUSED_EXIT_CODE` | Tìm từ khoá TikTok đang nghỉ (IP bị phạt) | Bỏ qua, phần hashtag vẫn chạy |
 | 91 | `CRAWL_OUTCOME_FAILED_EXIT_CODE` | Spider báo thất bại (exception trong `start()`) | Báo lỗi |
 | 92 | `CRAWL_OUTCOME_RETRYABLE_EXIT_CODE` | Không gửi được Kafka | Thử lại cả job (bài đã gửi được bỏ qua ở lần sau) |
 | 93 | `CRAWL_OUTCOME_CANCELLED_EXIT_CODE` | Bị huỷ giữa chừng | Bỏ qua |
@@ -89,7 +88,7 @@ mà chạy trên Mac, xem [facebook-local.md](facebook-local.md)).
 | Cào thêm một trường của bài | `spiders/<nền tảng>/features/*/extract.py` + `items.py`; phía cinemark-api thêm vào mapper và (nếu lưu) bảng D1 |
 | Đổi hạn mức / nghỉ | `runtime/search_budget.py` / `facebook_pacing.py`; nếu muốn chỉnh từ dashboard thì thêm khoá vào `db/proxy_settings.py` |
 | Thêm cài đặt dashboard | Chỉ thêm ở cinemark-api (`ProxySettings` trong `app/schemas/settings.py`) + form dashboard; deploy cinemark-api trước, rồi đọc ở đây bằng `get_setting("khoá")`. Cập nhật `tests/fixtures/proxy_settings.json` |
-| Spider bị chặn / trả rỗng | Xem log `*_empty_response`, `blocked_retrying_*`; TikTok tìm từ khoá bị phạt theo IP (`spiders/tiktok/search_pause.py`) |
+| Spider bị chặn / trả rỗng | Xem log `*_empty_response`, `blocked_retrying_*` |
 | Đổi chữ ký TikTok | `spiders/tiktok/signature/`; so với bản cũ bằng đầu vào cố định (xem README thư mục đó) |
 
 ## 6. Kiểm thử và chạy local

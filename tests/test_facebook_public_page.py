@@ -10,6 +10,9 @@ import pytest
 
 from social_crawler.consumer.common import CrawlJobRetryable, CrawlJobSkipped
 from social_crawler.consumer.jobs import public_page as job
+from social_crawler.db import knobs
+from social_crawler.db.knobs import knob
+from social_crawler.runtime import exit_pool
 from social_crawler.spiders.facebook.features.public_page import public_page as page
 
 
@@ -54,7 +57,7 @@ def _page_settings(monkeypatch, **overrides):
 
 @pytest.fixture(autouse=True)
 def _no_real_ip_check(monkeypatch):
-    monkeypatch.setattr(job, "_exit_ip", lambda proxy: None)
+    monkeypatch.setattr(exit_pool, "_exit_ip", lambda proxy: None)
     _page_settings(monkeypatch, fb_public_pages_window_days=0)
     monkeypatch.setattr(job, "cancel_requested", lambda **kw: False)
 
@@ -103,23 +106,23 @@ def _cooled(monkeypatch, *ips):
     monkeypatch.setattr(job, "per_proxy", lambda: 1)
     monkeypatch.setattr(job, "list_public_page_proxies", lambda: [{"id": 15}])
     readings = iter(ips)
-    monkeypatch.setattr(job, "_exit_ip", lambda proxy: next(readings))
+    monkeypatch.setattr(exit_pool, "_exit_ip", lambda proxy: next(readings))
     cache = Cache()
     for _ in range(3):
         job._report(cache, {"id": 15}, "login_redirect", 200)
-    assert cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=15))
-    cache.delete(job.IP_CHECK_KEY_TMPL.format(proxy_id=15))  # hết thời gian nghỉ tối thiểu
+    assert cache.get(job.COOLDOWN_KEY_TMPL.format(key=15))
+    cache.delete(job.IP_CHECK_KEY_TMPL.format(key=15))  # hết thời gian nghỉ tối thiểu
     return cache
 
 
 def _next_check(cache):
-    cache.delete(job.IP_CHECK_KEY_TMPL.format(proxy_id=15))
+    cache.delete(job.IP_CHECK_KEY_TMPL.format(key=15))
 
 
 def test_minimum_rest_blocks_ip_check_and_grows_with_pace(monkeypatch):
     monkeypatch.setattr(job, "list_public_page_proxies", lambda: [{"id": 15}])
     measured = Mock(return_value="2.2.2.2")
-    monkeypatch.setattr(job, "_exit_ip", measured)
+    monkeypatch.setattr(exit_pool, "_exit_ip", measured)
     cache = Cache()
     ttls = {}
     original = cache.set
@@ -133,7 +136,7 @@ def test_minimum_rest_blocks_ip_check_and_grows_with_pace(monkeypatch):
     measured.reset_mock()
     assert job._pick_proxy(cache) is None
     measured.assert_not_called()
-    assert ttls[job.IP_CHECK_KEY_TMPL.format(proxy_id=15)] == job.cfg_min_rest_seconds() * 2
+    assert ttls[job.IP_CHECK_KEY_TMPL.format(key=15)] == knob("fb_public_pages_min_rest_seconds") * 2
 
 
 def _settings(monkeypatch, **overrides):
@@ -142,7 +145,7 @@ def _settings(monkeypatch, **overrides):
     from pathlib import Path
 
     values = json.loads((Path(__file__).parent / "fixtures" / "proxy_settings.json").read_text()) | overrides
-    monkeypatch.setattr(job, "get_setting", lambda key: values[key])
+    monkeypatch.setattr(knobs, "get_setting", lambda key: values[key])
 
 
 def test_blocked_signal_doubles_pace_to_limit_and_clean_job_halves(monkeypatch):
@@ -166,14 +169,14 @@ def test_new_ip_keeps_the_slower_pace(monkeypatch):
 def test_new_ip_ends_cooldown_at_once(monkeypatch):
     cache = _cooled(monkeypatch, "1.1.1.1", "2.2.2.2")
     assert job._pick_proxy(cache)["id"] == 15
-    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=15))
+    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(key=15))
 
 
 def test_same_ip_keeps_cooldown_and_checks_are_throttled(monkeypatch):
     cache = _cooled(monkeypatch, "1.1.1.1", "1.1.1.1")
     assert job._pick_proxy(cache) is None
     assert job._pick_proxy(cache) is None  # lần đọc thứ hai sẽ ném StopIteration nếu bị đo lại
-    assert cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=15))
+    assert cache.get(job.COOLDOWN_KEY_TMPL.format(key=15))
 
 
 def test_rotating_back_to_a_blocked_ip_does_not_release(monkeypatch):
@@ -210,11 +213,11 @@ def test_pick_proxy_uses_every_public_proxy_in_id_order_and_skips_cooldown(monke
     monkeypatch.setattr(job, "list_public_page_proxies", lambda: [{"id": 17}, {"id": 10}, {"id": 18}])
     cache = Cache()
     assert job._pick_proxy(cache)["id"] == 10
-    cache.set(job.COOLDOWN_KEY_TMPL.format(proxy_id=10), "login_redirect")
+    cache.set(job.COOLDOWN_KEY_TMPL.format(key=10), "login_redirect")
     assert job._pick_proxy(cache)["id"] == 17
-    cache.set(job.COOLDOWN_KEY_TMPL.format(proxy_id=17), "login_redirect")
+    cache.set(job.COOLDOWN_KEY_TMPL.format(key=17), "login_redirect")
     assert job._pick_proxy(cache)["id"] == 18
-    cache.set(job.COOLDOWN_KEY_TMPL.format(proxy_id=18), "login_redirect")
+    cache.set(job.COOLDOWN_KEY_TMPL.format(key=18), "login_redirect")
     assert job._pick_proxy(cache) is None
     monkeypatch.setattr(job, "list_public_page_proxies", list)
     assert job._pick_proxy(Cache()) is None  # proxy chở tài khoản không bao giờ có trong danh sách public
@@ -254,17 +257,17 @@ def test_three_blocks_rest_the_proxy_and_success_resets():
     job._report(cache, proxy, "ok", 200)
     job._report(cache, proxy, "login_redirect", 200)
     job._report(cache, proxy, "timeout", 0)
-    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=17))
+    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(key=17))
     job._report(cache, proxy, "login_redirect", 200)
-    assert cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=17)) == "login_redirect"
+    assert cache.get(job.COOLDOWN_KEY_TMPL.format(key=17)) == "login_redirect"
 
 
 @pytest.mark.parametrize("status", ["rate_limited", "access_restricted"])
 def test_explicit_rate_limit_rests_proxy_immediately(status):
     cache = Cache()
     job._report(cache, {"id": 15}, status, 200)
-    assert cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=15)) == status
-    assert cache.get(job.STRIKES_KEY_TMPL.format(proxy_id=15)) is None
+    assert cache.get(job.COOLDOWN_KEY_TMPL.format(key=15)) == status
+    assert cache.get(job.STRIKES_KEY_TMPL.format(key=15)) is None
 
 
 def _setup(monkeypatch, result, sent=True):
@@ -621,10 +624,10 @@ def test_job_passes_pagination_limit_and_keeps_partial_posts_on_block(monkeypatc
     asyncio.run(job.run_public_page({**REQUEST, "max_pages": 7}))
     kwargs = dict(fetch.call_args.kwargs)
     assert callable(kwargs.pop("should_stop")) and callable(kwargs.pop("on_batch"))
-    assert kwargs.pop("request_interval") == job.cfg_base_interval_seconds()
+    assert kwargs.pop("request_interval") == knob("fb_public_pages_request_interval")
     assert kwargs == {"max_pages": 7, "since_days": 60, "cache": cache}
-    assert cache.get(job.FEED_STRIKES_KEY_TMPL.format(proxy_id=17)) == 1
-    assert not cache.get(job.STRIKES_KEY_TMPL.format(proxy_id=17))
+    assert cache.get(job.FEED_STRIKES_KEY_TMPL.format(key=17)) == 1
+    assert not cache.get(job.STRIKES_KEY_TMPL.format(key=17))
     assert kafka.publish.await_count == 1
     assert cache.get(f"page_feed_last:{REQUEST['page_url']}")["pagination_status"] == "login_redirect"
 
@@ -771,7 +774,7 @@ def test_job_interval_follows_pace(monkeypatch):
     fetch = Mock(return_value=result)
     monkeypatch.setattr(job, "fetch_public_page", fetch)
     asyncio.run(job.run_public_page(REQUEST))
-    assert fetch.call_args.kwargs["request_interval"] == job.cfg_base_interval_seconds() * 4
+    assert fetch.call_args.kwargs["request_interval"] == knob("fb_public_pages_request_interval") * 4
 
 
 def test_worker_waits_while_facebook_search_is_queued(monkeypatch):
@@ -842,29 +845,29 @@ def test_feed_restriction_rests_only_pagination_and_next_job_reads_html(monkeypa
     )
     cache, _ = _setup(monkeypatch, restricted)
     asyncio.run(job.run_public_page(REQUEST))
-    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(proxy_id=17)) == "access_restricted"
-    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=17))
+    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(key=17)) == "access_restricted"
+    assert not cache.get(job.COOLDOWN_KEY_TMPL.format(key=17))
     html_only = page.PublicPage("ok", 200, {"page_id": "9"}, [{"post_id": "2"}], 1, "max_pages")
     fetch = Mock(return_value=html_only)
     monkeypatch.setattr(job, "fetch_public_page", fetch)
     asyncio.run(job.run_public_page(REQUEST))
     assert fetch.call_args.kwargs["max_pages"] == 1
-    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(proxy_id=17))
+    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(key=17))
 
 
 def test_html_block_still_rests_the_whole_proxy(monkeypatch):
     cache, _ = _setup(monkeypatch, page.PublicPage("rate_limited", 429))
     with pytest.raises(CrawlJobSkipped):
         asyncio.run(job.run_public_page(REQUEST))
-    assert cache.get(job.COOLDOWN_KEY_TMPL.format(proxy_id=17)) == "rate_limited"
-    assert not cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(proxy_id=17))
+    assert cache.get(job.COOLDOWN_KEY_TMPL.format(key=17)) == "rate_limited"
+    assert not cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(key=17))
 
 
 def test_new_ip_does_not_end_feed_cooldown(monkeypatch):
     cache = _cooled(monkeypatch, "1.1.1.1", "2.2.2.2")
-    cache.set(job.FEED_COOLDOWN_KEY_TMPL.format(proxy_id=15), "access_restricted")
+    cache.set(job.FEED_COOLDOWN_KEY_TMPL.format(key=15), "access_restricted")
     assert job._pick_proxy(cache)["id"] == 15
-    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(proxy_id=15))
+    assert cache.get(job.FEED_COOLDOWN_KEY_TMPL.format(key=15))
 
 
 def test_page_opens_keep_a_gap_scaled_by_pace(monkeypatch):

@@ -25,13 +25,11 @@ import scrapy
 from social_crawler.clients.kafka import RAW_POSTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache, enable_dedupe_cache
 from social_crawler.constants.threads import (
-    DEFAULT_MAX_PAGES,
-    MAX_CONSECUTIVE_EMPTY_NEW_PAGES,
-    MAX_CONSECUTIVE_SEEN_ONLY_PAGES,
     SEEN_POSTS_KEY,
     SEEN_POSTS_TTL_SECONDS,
 )
 from social_crawler.core.logger import get_logger
+from social_crawler.db.knobs import knob
 from social_crawler.runtime import pool
 from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
@@ -62,7 +60,7 @@ class ThreadsSearchSpider(CometSpiderMixin, scrapy.Spider):
         query: str = "test",
         keyword_id: str | None = None,
         count: int = 10,
-        max_pages: int = DEFAULT_MAX_PAGES,  # 50 -> 100 (2026-10-16) -> 130 (2026-10-25), xem constants/threads.py
+        max_pages: int | None = None,  # None = knob threads_max_pages (50 -> 100 -> 130)
         dedupe: str = "true",
         recent: str = "false",
         *args,
@@ -82,7 +80,7 @@ class ThreadsSearchSpider(CometSpiderMixin, scrapy.Spider):
         # giống keyword_id của facebook_search.
         self.keyword_id = keyword_id
         self.count = int(count)
-        self.max_pages = int(max_pages)
+        self.max_pages = int(knob("threads_max_pages") if max_pages is None else max_pages)
         self.dedupe_enabled = str(dedupe).lower() not in ("false", "0", "no")
         # Tab "Gần đây" (mới nhất trước) thay vì "Hàng đầu" - lượt cào sau trong ngày dùng cái này (cinemark-api scheduler).
         self.recent = str(recent).lower() in ("true", "1", "yes")
@@ -219,9 +217,8 @@ class ThreadsSearchSpider(CometSpiderMixin, scrapy.Spider):
                 )
                 break
 
-            if (
-                empty_new_streak >= MAX_CONSECUTIVE_EMPTY_NEW_PAGES
-                or seen_only_streak >= MAX_CONSECUTIVE_SEEN_ONLY_PAGES
+            if empty_new_streak >= knob("threads_empty_new_pages") or seen_only_streak >= knob(
+                "threads_seen_only_pages"
             ):
                 logger.info(
                     "keyword_skipped_no_new_posts",
@@ -230,7 +227,7 @@ class ThreadsSearchSpider(CometSpiderMixin, scrapy.Spider):
                     pages=page,
                     empty_new_streak=empty_new_streak,
                     seen_only_streak=seen_only_streak,
-                    hint=f"{MAX_CONSECUTIVE_EMPTY_NEW_PAGES} consecutive pages with 0 new posts - stopping this keyword",
+                    hint=f"{knob('threads_empty_new_pages')} consecutive pages with 0 new posts - stopping this keyword",
                 )
                 break
 

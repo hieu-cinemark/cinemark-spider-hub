@@ -18,7 +18,7 @@ Mọi GET của fallback qua kiểm tra lease và ngân sách request của cùn
 
 Mỗi request HTTP của Facebook, kể cả GET lấy token/bundle và POST thử lại, ghi thời điểm hoàn tất. Request tiếp theo chọn khoảng nghỉ ngẫu nhiên tính từ phản hồi đó, thay vì từ lúc bắt đầu gửi. Thời gian xử lý dữ liệu/backoff đã trôi qua được tính vào khoảng nghỉ. Mốc hoàn tất được giữ trong Redis để job sau vẫn tuân theo nhịp nghỉ.
 
-Mỗi UID có dải nghỉ riêng, sinh ổn định bằng hash UID nên không thay đổi khi restart hoặc dùng email thay UID. Dải gốc lấy từ `FACEBOOK_MIN_REQUEST_INTERVAL` (mặc định 5 giây) và `FACEBOOK_REQUEST_JITTER` (mặc định 5 giây); hệ số riêng chỉ làm chậm thêm, không giảm mức sàn. Khi có lỗi mạng/5xx, backoff thích ứng hiện có vẫn tăng khoảng nghỉ. Log `facebook_request_rest_profile` cho biết dải của account, `facebook_request_wait` ghi số giây thực chờ. Mất lease trong lúc nghỉ thì không gửi request tiếp.
+Mỗi UID có dải nghỉ riêng, sinh ổn định bằng hash UID nên không thay đổi khi restart hoặc dùng email thay UID. Dải gốc lấy từ `facebook_request_interval_seconds` (mặc định 5 giây) và `facebook_request_jitter_seconds` (mặc định 5 giây) ở proxy_settings; hệ số riêng chỉ làm chậm thêm, không giảm mức sàn. Khi có lỗi mạng/5xx, backoff thích ứng hiện có vẫn tăng khoảng nghỉ. Log `facebook_request_rest_profile` cho biết dải của account, `facebook_request_wait` ghi số giây thực chờ. Mất lease trong lúc nghỉ thì không gửi request tiếp.
 
 ## Giới hạn khám phá
 

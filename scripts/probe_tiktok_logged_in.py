@@ -26,8 +26,8 @@ from typing import Any
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
 from social_crawler.db import d1
+from social_crawler.spiders.common.session_state import cookie_map
 from social_crawler.spiders.tiktok.auth.accounts import is_logged_in_cookie
-from social_crawler.spiders.tiktok.auth.cookies import cookie_map
 from social_crawler.spiders.tiktok.client import TikTokBlockedError, TikTokClient
 
 logger = get_logger(__name__)

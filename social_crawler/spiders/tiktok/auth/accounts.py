@@ -25,7 +25,7 @@ from social_crawler.constants.tiktok import ACCOUNT_ROTATION_REDIS_KEY
 from social_crawler.core.logger import get_logger
 from social_crawler.db.accounts import get_accounts, list_enabled_accounts
 from social_crawler.runtime import pool
-from social_crawler.spiders.tiktok.auth.cookies import cookie_map
+from social_crawler.spiders.common.session_state import cookie_map
 
 logger = get_logger(__name__)
 
@@ -50,17 +50,10 @@ def next_account(
     *,
     exclude_ids: set[str] | None = None,
     require_login: bool = True,
-    require_usable_proxy: bool = False,
 ) -> dict[str, str] | None:
     """None nếu không có dòng tiktok đang bật nào khớp. Ưu tiên cookie đã đăng nhập để một lượt
     crawl không xoay sang dòng khách sau khi restore một tài khoản khác. `exclude_ids` bỏ qua
     các device_id đã nhận 200 rỗng trong lượt chạy này.
-
-    `require_usable_proxy`: khi True (spider comment / trình duyệt của TikTok), bỏ qua tài
-    khoản có proxy đã ghim cố định đang giữa cooldown - nếu không, vòng xoay cứ giao ra các
-    tài khoản "đã ghim" mà acquire_proxy_for_account lập tức thất bại. Nếu mọi tài khoản còn
-    lại đều ghim vào proxy đang cooldown, raise ProxyPoolExhaustedError để spider thoát với
-    PROXY_EXHAUSTED_EXIT_CODE và consumer xếp hàng lại.
 
     Cũng raise ProxyPoolExhaustedError khi get_accounts() rỗng nhưng vẫn còn dòng đang bật
     đang giữa cooldown tài khoản - nếu không, chỉ một cooldown do lỗi nhẹ cũng khiến spider log
@@ -101,26 +94,6 @@ def next_account(
                 f"tiktok: tried all currently usable accounts; others mid-cooldown (device_ids={ids})"
             )
         return None
-
-    if require_usable_proxy:
-        usable = [row for row in candidates if pool.account_pinned_proxy_usable("tiktok", row["id"])]
-        if not usable:
-            cooling_ids = [row["id"] for row in candidates]
-            logger.warning(
-                "tiktok_all_pinned_proxies_cooling",
-                device_ids=cooling_ids,
-                note="every remaining account is sticky-pinned to a cooling proxy",
-            )
-            raise pool.ProxyPoolExhaustedError(
-                f"tiktok: every remaining account is pinned to a proxy that is cooling down (device_ids={cooling_ids})"
-            )
-        if len(usable) < len(candidates):
-            logger.info(
-                "tiktok_skipped_cooling_pinned_accounts",
-                skipped=len(candidates) - len(usable),
-                usable=len(usable),
-            )
-        candidates = usable
 
     index = (redis_cache.incr(ACCOUNT_ROTATION_REDIS_KEY) - 1) % len(candidates)
     return candidates[index]

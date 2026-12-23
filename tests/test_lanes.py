@@ -172,7 +172,6 @@ def test_ready_accounts_use_the_same_ramp_as_ensure_budget(monkeypatch):
     monkeypatch.setattr(lanes, "get_accounts_by_check_status", lambda platform, status: [])
     monkeypatch.setattr(warmup, "unwarmed_account_ids", lambda platform, cache: set())
     monkeypatch.setattr(lanes.account_lease, "holder", lambda *a, **k: None)
-    monkeypatch.setattr(search_budget, "cfg_daily_cap", lambda: 400)
     monkeypatch.setattr(search_budget, "allowed_now", lambda now=None: 400)
     monkeypatch.setattr(search_budget, "new_account_cap", lambda key, cache=None: 0)
     monkeypatch.setattr(search_budget, "hour_cap_reached", lambda platform, key, cache=None: False)

@@ -79,8 +79,7 @@ thay vì biến mất.
 
 - `print()` chỉ trong hàm CLI `main` hoặc khối `if __name__ == "__main__"` (in kết quả ra stdout), và ở `_telegram_worker`
   (`core/logger.py`): worker này chuyển mọi log lên Telegram nên không thể gọi `logger` (sẽ đệ quy vào chính hàng đợi).
-- `logging.getLogger` chỉ để gắn handler/bộ lọc vào logger của thư viện bên thứ ba (`core/crawl_outcome.py` bắt lỗi engine Scrapy) hoặc shim cho
-  mã port (`spiders/youtube/_compat.py`).
+- `logging.getLogger` chỉ để gắn handler/bộ lọc vào logger của thư viện bên thứ ba (`core/crawl_outcome.py` bắt lỗi engine Scrapy).
 - Sự kiện đặt tên bằng cấu hình (`saved_log_event="saved_token_cache"` trong `spiders/*/auth/bootstrap.py`) vẫn phải có trong catalog; test kiểm.
 
 Danh sách ngoại lệ nằm ở đầu `tests/test_logging_standard.py`; thêm ngoại lệ mới phải sửa test cùng lý do.

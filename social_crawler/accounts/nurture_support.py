@@ -20,8 +20,9 @@ from social_crawler.db.accounts import (
     record_account_outcome,
 )
 from social_crawler.runtime import pool
+from social_crawler.spiders.common.session_state import parse_cookie_header
 from social_crawler.spiders.facebook.auth.accounts import account_key as fb_account_key
-from social_crawler.spiders.facebook.auth.cookies import IMPORTED_AT_KEY, extract_user_agent, parse_cookie_header
+from social_crawler.spiders.facebook.auth.cookies import IMPORTED_AT_KEY, extract_user_agent
 from social_crawler.spiders.facebook.auth.cookies import (
     build_storage_state_from_cookies as fb_state_from_cookies,
 )

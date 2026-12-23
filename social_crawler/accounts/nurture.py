@@ -1,7 +1,6 @@
-"""Các phiên lướt feed nhẹ cho tài khoản trong pool của Facebook, Threads, và (khi bật)
-TikTok.
+"""Các phiên lướt feed nhẹ cho tài khoản trong pool của Threads và (khi bật) TikTok. Facebook không nuôi bằng đường này.
 
-Facebook/threads (nurture_one): dùng lại storage_state Playwright đã bắt được của mỗi
+Threads (nurture_one): dùng lại storage_state Playwright đã bắt được của mỗi
 tài khoản (hoặc trường cookie trên dòng) và dành một lúc ngắn trên feed trang chủ: cuộn và mở vài bài rồi quay lại. Không like, theo dõi,
 tìm kiếm hay bình luận: chưa có bằng chứng các thao tác đó giúp tài khoản ổn định (03/11/2026).
 
@@ -22,7 +21,7 @@ Lượt chạy từ dashboard/pool giới hạn hai tài khoản mỗi nền t�
 đầu, và nghỉ vài phút giữa các tài khoản.
 
     python -m social_crawler.accounts.nurture
-    python -m social_crawler.accounts.nurture --platform facebook --show-browser
+    python -m social_crawler.accounts.nurture --platform threads --show-browser
     python -m social_crawler.accounts.nurture --platform tiktok --show-browser --hashtags 3
     python -m social_crawler.accounts.nurture --account bat.9337632
     python -m social_crawler.accounts.nurture --visits 0
@@ -50,6 +49,7 @@ from social_crawler.db.accounts import (
     record_cookie_check,
 )
 from social_crawler.runtime import account_lease, pool, proxy_lease
+from social_crawler.spiders.common.session_state import parse_cookie_header
 from social_crawler.spiders.facebook.auth.browser_interaction import (
     human_wait,
     launch_chromium,
@@ -60,7 +60,6 @@ from social_crawler.spiders.facebook.auth.cookies import (
     browser_storage_state,
     carry_imported_at,
     extract_user_agent,
-    parse_cookie_header,
 )
 from social_crawler.spiders.facebook.auth.identity import BrowserIdentityError
 
@@ -101,14 +100,11 @@ def nurture_one(
 ) -> str:
     """Nuôi MỘT tài khoản Threads hoặc TikTok: mở Chrome qua proxy của tài khoản, nạp phiên đã lưu, lướt feed (cuộn tự
     nhiên, mở vài bài) rồi lưu lại phiên và ghi ngày nuôi. Trả `"ok"` khi xong; `"skipped"` khi không nuôi được vì
-    chưa có phiên, không có proxy, lệch danh tính trình duyệt hoặc là Facebook (Facebook không nuôi qua hàm này);
+    chưa có phiên, không có proxy hoặc lệch danh tính trình duyệt;
     `"failed"` khi gặp checkpoint, cảnh báo của Meta, phiên đã chết hoặc lỗi bất ngờ. Phiên chết không tính là lỗi
     của proxy (proxy vẫn được nhả với success=True)."""
     cfg = PLATFORMS[platform]
     account_key = _account_key(platform, account)
-    if platform == "facebook":
-        logger.info("nurture_skipped_platform", platform=platform)
-        return "skipped"
     stored = load_state(platform, account, redis_cache, account_key)
     if stored is None:
         logger.error(
@@ -266,11 +262,6 @@ def _iter_jobs(
             if not needle and account["id"] in dead:
                 logger.info("nurture_skipped_dead_session", platform=platform, account=key)
                 continue
-            # Tài khoản đang thuộc một làn Facebook (services/lanes.py) có thể đang crawl ngay lúc này - mở thêm trình
-            # duyệt lướt feed cùng lúc là hai phiên song song của một tài khoản (25/10/2026).
-            if platform == "facebook" and redis_cache.get(f"facebook:lane_lock:{key}") is not None:
-                logger.info("nurture_skipped_in_lane", platform=platform, account=key)
-                continue
             if respect_quota and already_nurtured_today(redis_cache, platform, key, warming=account["id"] in warming):
                 skipped_quota += 1
                 logger.info("nurture_skipped_quota", platform=platform, account=key, day=vn_day_key())
@@ -327,7 +318,7 @@ def main() -> int:
     )
     parser.add_argument("--min-scrolls", type=int, default=4)
     parser.add_argument("--max-scrolls", type=int, default=9)
-    parser.add_argument("--visits", type=int, default=3, help="Facebook/threads: how many posts to open then go back")
+    parser.add_argument("--visits", type=int, default=3, help="Threads: how many posts to open then go back")
     parser.add_argument("--hashtags", type=int, default=2, help="TikTok: how many /tag/<x> pages to visit and scroll")
     parser.add_argument(
         "--run-id",
@@ -338,11 +329,10 @@ def main() -> int:
     if args.run_id:
         bind_run_id(args.run_id)
 
-    # "all" cố ý chỉ gồm facebook+threads - làm ấm tiktok còn mới/phải bật có chủ đích (rủi ro
-    # khác: vào các trang /tag/ thật thay vì chỉ làm mới một session có sẵn) và scheduler của
-    # cinemark-api vốn đã kích hoạt làm ấm facebook/threads theo tên (NURTURE_PLATFORMS trong
-    # app/services/scheduler.py) - âm thầm gộp tiktok vào "all" sẽ thay đổi việc mà lần kích
-    # hoạt có sẵn đó làm. Truyền --platform tiktok một cách rõ ràng.
+    # "all" cố ý chỉ gồm threads - làm ấm tiktok còn mới/phải bật có chủ đích (rủi ro khác: vào các trang /tag/ thật thay vì chỉ
+    # làm mới một session có sẵn) và scheduler của cinemark-api vốn đã kích hoạt làm ấm theo tên nền tảng
+    # (NURTURE_PLATFORMS trong app/services/scheduler.py) - âm thầm gộp tiktok vào "all" sẽ thay đổi việc mà lần kích hoạt có sẵn đó
+    # làm. Truyền --platform tiktok một cách rõ ràng.
     platforms = ["threads"] if args.platform == "all" else [args.platform]
     redis_cache = RedisCache()
     per_platform_limit = None if args.account else (None if args.limit <= 0 else args.limit)

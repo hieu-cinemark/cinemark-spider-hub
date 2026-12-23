@@ -32,7 +32,7 @@ from social_crawler.consumer.jobs.search import run_spider
 from social_crawler.consumer.jobs.threads_channel import ThreadsChannelExitUnavailable, run_threads_channel
 from social_crawler.consumer.jobs.youtube import run_youtube_channel, run_youtube_comments, run_youtube_search
 from social_crawler.consumer.process import cancel_requested, published_before_stop
-from social_crawler.runtime.task_queue import finish_task, is_platform_draining, start_task
+from social_crawler.runtime.task_state import finish_task, is_platform_draining, start_task
 from social_crawler.spiders.facebook.auth.public_comments import (
     PUBLIC_COMMENTS_QUEUE_KEY,
     public_comment_proxy_ids,

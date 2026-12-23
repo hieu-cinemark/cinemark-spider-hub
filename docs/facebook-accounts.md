@@ -18,7 +18,7 @@ lại (số làn, Kafka, Redis) nằm trong `/opt/spider-hub/.env`.
 
 ## 2. Thêm tài khoản mới
 
-1. **Proxy trước.** Danh sách proxy nền tảng Facebook trên dashboard phải có ít nhất bằng số làn (`FACEBOOK_LANES`) cổng khác
+1. **Proxy trước.** Danh sách proxy nền tảng Facebook trên dashboard phải có ít nhất bằng số làn (`facebook_lanes (proxy_settings)`) cổng khác
    nhau - mỗi cổng chỉ phục vụ một tài khoản tại một thời điểm. Nhãn static/rotating chỉ để ghi chú, không còn chặn gì.
 2. **Đăng nhập trên máy của người vận hành, không đăng nhập trên VPS.** Dùng Safari cửa sổ riêng tư hoặc một hồ sơ
    Chrome mới, mạng nhà, không VPN. Lướt 2-3 phút, xác nhận nếu Facebook hỏi.
@@ -67,7 +67,7 @@ Tắt lịch cào là ngừng xếp các lượt crawl theo lịch. Các lượt
 - Lượt đào xếp theo: tháng này/tháng sau → đang chiếu → sắp chiếu → phim cũ.
 
 **Làn** (`social_crawler/runtime/lanes.py`):
-- `FACEBOOK_LANES` (2) consumer song song, mỗi làn giữ cố định một tài khoản tới 05:30 sáng hôm sau.
+- `facebook_lanes (proxy_settings)` (2) consumer song song, mỗi làn giữ cố định một tài khoản tới 05:30 sáng hôm sau.
 - Hai làn không dùng chung tài khoản, không dùng chung proxy. Làn cũng không nhận tài khoản có cổng proxy vẫn đang bị tài
   khoản khác giữ: cổng được giữ thêm 15 phút sau request cuối.
 - Làn không có tài khoản thì rút khỏi nhóm Kafka. Job bị giao lại do nhóm chia lại partition được nhận ra qua `run_id` và
@@ -153,7 +153,7 @@ cả nhóm. Mỗi tài khoản dùng một cửa sổ riêng tư mới hoặc m�
 
 | Biến | Mặc định | Ghi chú |
 |---|---|---|
-| `FACEBOOK_LANES` | 2 | Không lớn hơn số partition của `crawl_requests` |
+| `facebook_lanes` (proxy_settings, dashboard) | 2 | Không lớn hơn số partition của `crawl_requests`; đổi cần restart |
 | `TIKTOK_MAX_LANES` | 4 | Số lane TikTok tối đa, cố định lúc khởi động (tên cũ `TIKTOK_LANES` vẫn được nhận). Số job chạy song song thật lấy từ dashboard (`tiktok_lanes`, 0 = tự chia từ `lanes_total`), không vượt giá trị này và không vượt số cổng lease của nguồn (cổng đầu tiên dành cho phiên đã đăng nhập, lane không dùng); đổi trên dashboard có hiệu lực sau tối đa ~90 giây (30s đọc lại + 60s cache cài đặt); mỗi tiến trình chạy worker TikTok cần `CRAWLER_INSTANCE_ID` riêng; mỗi job giữ một cổng riêng của nguồn `tiktok_synthetic_provider`. Không lớn hơn số cổng chưa ghim của nguồn đó (số partition của `crawl_requests` không còn giới hạn: worker đọc hàng đợi Redis `crawl_tiktok:queue`) |
 | `META_WARNING_REST_HOURS` | 12 | |
 | `FACEBOOK_BROWSER_DIRECT` | tắt | 1 = bootstrap mở trình duyệt không proxy, chỉ để thử trên máy người vận hành |
@@ -212,7 +212,6 @@ Mỗi máy một Redis, nên một phiên chạy ở máy này rồi dựng lạ
    chủ phiên của chính nó, không ghi được cookie về DB). Chưa đặt thì consumer cảnh báo Telegram lúc khởi động (`instance_env_not_configured`)
    và log `processing_lists_of_other_instances` nếu thấy danh sách còn mục của instance khác; trả tay bằng
    `python -m scripts.recover_processing <instance_id>` (mặc định dry-run, `--apply` để làm thật; chỉ khi instance đó không còn chạy).
-   Danh sách processing chung cũ (không hậu tố) chỉ được trả khi đặt `RECOVER_LEGACY_PROCESSING=1` một lần trên một máy, lúc không còn bản cũ chạy.
    Chế độ dùng chung Redis qua tunnel: `handoff_session` từ chối (nguồn và đích là một Redis), chỉ đổi chủ bằng `--release`.
 3. TRƯỚC khi bật lại cào, trên Mac chạy `.venv/bin/python -m scripts.handoff_session <tài khoản> --show-owner` cho từng tài khoản
    đang dùng. Cột trống nghĩa là máy nào dùng trước sẽ nhận - nếu cả hai máy đang chạy Facebook, hãy đặt chủ rõ ràng bằng
@@ -243,9 +242,8 @@ Dựng không được thì job bị bỏ qua, consumer không mở trình duy�
 **Bật trên VPS** (`/opt/spider-hub/.env`, sao lưu trước khi sửa):
 ```
 CRAWLER_PLATFORMS=facebook,facebook_public,threads,tiktok,youtube
-FACEBOOK_LANES=1
 ```
-rồi chạy `systemctl restart spider-hub-crawl`. Muốn tắt thì bỏ `facebook` khỏi `CRAWLER_PLATFORMS`. Giữ lại `facebook_public`:
+và đặt `facebook_lanes` = 1 (proxy_settings), rồi chạy `systemctl restart spider-hub-crawl`. Muốn tắt thì bỏ `facebook` khỏi `CRAWLER_PLATFORMS`. Giữ lại `facebook_public`:
 đó là đường cào công khai (bình luận ẩn danh, trang nguồn) với topic và group riêng.
 
 **Trước khi bật:**

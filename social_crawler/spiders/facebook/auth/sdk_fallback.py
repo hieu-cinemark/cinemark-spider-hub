@@ -196,7 +196,8 @@ def seed(cache, account: str) -> dict | None:
     if not enabled():
         return None
     from social_crawler.db.accounts import get_account_by_key, is_account_usable, session_setup_blocked
-    from social_crawler.spiders.facebook.auth.cookies import extract_facebook_user_agent, parse_cookie_header
+    from social_crawler.spiders.common.session_state import parse_cookie_header
+    from social_crawler.spiders.facebook.auth.cookies import extract_facebook_user_agent
     from social_crawler.spiders.facebook.auth.identity import IDENTITY_KEY
 
     if not is_account_usable("facebook", account):
@@ -272,7 +273,8 @@ def seed(cache, account: str) -> dict | None:
 def _db_user_agent_for_state(state: dict, row: dict | None) -> str | None:
     """UA trong cookie DB, chỉ khi state được dựng từ đúng cookie DB đó: cùng c_user và mốc imported_at bằng updated_at của
     dòng DB. Ngược lại trả None."""
-    from social_crawler.spiders.facebook.auth.cookies import extract_facebook_user_agent, parse_cookie_header
+    from social_crawler.spiders.common.session_state import parse_cookie_header
+    from social_crawler.spiders.facebook.auth.cookies import extract_facebook_user_agent
 
     if not row or not isinstance(state, dict):
         return None

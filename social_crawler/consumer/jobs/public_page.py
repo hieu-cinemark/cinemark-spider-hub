@@ -14,8 +14,6 @@ import time
 from collections import Counter
 from typing import Any
 
-from curl_cffi import requests as cffi_requests
-
 from social_crawler.clients.kafka import RAW_POSTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.facebook import SEEN_POSTS_KEY, SEEN_POSTS_TTL_SECONDS
@@ -27,11 +25,13 @@ from social_crawler.consumer.common import (
     logger,
 )
 from social_crawler.consumer.process import cancel_requested
+from social_crawler.db.knobs import knob
 from social_crawler.db.proxies import ProxyRow, list_public_page_proxies
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lane_budget
+from social_crawler.runtime.exit_pool import Exit, ExitPool, IpRelease, proxy_exit
 from social_crawler.runtime.pool import build_proxy_url
-from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.runtime.task_state import is_platform_draining
 from social_crawler.spiders.facebook.features.public_page.public_page import BLOCKED_STATUSES, fetch_public_page
 
 # Cùng một IP chạy song song là nhân đôi tốc độ request lên IP đó, nên mặc định mỗi IP một job.
@@ -56,60 +56,21 @@ def active_workers() -> int:
 
 
 # #10 vẫn bị chặn sau hơn 40 phút trong lần đo 03/11/2026.
-def cfg_block_strikes() -> int:
-    """Đọc giá trị cấu hình `block_strikes`."""
-    return int(get_setting("fb_public_pages_block_strikes"))
-
-
-def cfg_cooldown_minutes() -> int:
-    """Đọc giá trị cấu hình `cooldown_minutes`."""
-    return int(get_setting("fb_public_pages_cooldown_minutes"))
-
-
-def cfg_max_pages() -> int:
-    """Đọc giá trị cấu hình `max_pages`."""
-    return int(get_setting("fb_public_pages_max_pages"))
-
-
-def cfg_since_days() -> int:
-    """Đọc giá trị cấu hình `since_days`."""
-    return int(get_setting("fb_public_pages_since_days"))
-
-
-def cfg_ip_check_seconds() -> int:
-    """Đọc giá trị cấu hình `ip_check_seconds`."""
-    return int(get_setting("fb_public_pages_ip_check_seconds"))
-
-
-def cfg_base_interval_seconds() -> float:
-    """Đọc giá trị cấu hình `base_interval_seconds`."""
-    return float(get_setting("fb_public_pages_request_interval"))
-
-
-def cfg_max_pace() -> int:
-    """Đọc giá trị cấu hình `max_pace`."""
-    return int(get_setting("fb_public_pages_max_pace"))
-
-
-def cfg_min_rest_seconds() -> int:
-    """Đọc giá trị cấu hình `min_rest_seconds`."""
-    return int(get_setting("fb_public_pages_min_rest_seconds"))
-
-
-COOLDOWN_KEY_TMPL = "facebook:public_pages:proxy_cooldown:{proxy_id}"
-STRIKES_KEY_TMPL = "facebook:public_pages:proxy_strikes:{proxy_id}"
+# Mẫu khoá Redis dùng chỗ {key} = id proxy (giữ nguyên tên khoá đang có trên VPS).
+COOLDOWN_KEY_TMPL = "facebook:public_pages:proxy_cooldown:{key}"
+STRIKES_KEY_TMPL = "facebook:public_pages:proxy_strikes:{key}"
 # Proxy IP động (03/11/2026): lệnh chặn gắn với IP, nên IP đã đổi sang IP chưa bị chặn thì khỏi chờ hết cooldown. IP tĩnh không
 # đổi nên vẫn nghỉ đủ COOLDOWN_MINUTES. IP từng bị chặn được nhớ riêng vì cổng xoay có thể quay lại IP cũ.
-PROXY_BLOCKED_IP_KEY_TMPL = "facebook:public_pages:proxy_blocked_ip:{proxy_id}"
+PROXY_BLOCKED_IP_KEY_TMPL = "facebook:public_pages:proxy_blocked_ip:{key}"
 BLOCKED_IP_KEY_TMPL = "facebook:public_pages:blocked_ip:{ip}"
-IP_CHECK_KEY_TMPL = "facebook:public_pages:ip_check:{proxy_id}"
+IP_CHECK_KEY_TMPL = "facebook:public_pages:ip_check:{key}"
 # Nhịp theo phản hồi: dấu hiệu bị hạn chế làm chậm gấp đôi, job sạch giảm một nửa. IP đổi chưa chứng minh hạn chế đã hết, nên
 # phải nghỉ tối thiểu MIN_REST_SECONDS x hệ số mới đo IP, và IP mới vẫn chạy với nhịp chậm đó.
 PACE_KEY_TMPL = "facebook:public_pages:pace:{proxy_id}"
 # Mở page và GraphQL lật trang bị chặn độc lập (đo 03/11/2026: #15 mở page được nhưng GraphQL bị từ chối qua nhiều IP). GraphQL bị
 # chặn thì chỉ lật trang nghỉ, proxy vẫn đọc bài trong HTML; IP đổi không gỡ phần này vì lần đo đó đổi IP không có tác dụng.
-FEED_COOLDOWN_KEY_TMPL = "facebook:public_pages:feed_cooldown:{proxy_id}"
-FEED_STRIKES_KEY_TMPL = "facebook:public_pages:feed_strikes:{proxy_id}"
+FEED_COOLDOWN_KEY_TMPL = "facebook:public_pages:feed_cooldown:{key}"
+FEED_STRIKES_KEY_TMPL = "facebook:public_pages:feed_strikes:{key}"
 # Khoảng cách tối thiểu giữa hai lần mở page trên một proxy, nhân hệ số nhịp: #10 từng bị chuyển về login sau ~45 lần cách 8-14 giây.
 HTML_GATE_KEY_TMPL = "facebook:public_pages:html_gate:{proxy_id}"
 PACE_TTL_SECONDS = 86400
@@ -137,46 +98,36 @@ class PublicPageProxyUnavailable(CrawlJobRetryable):
     """Job trong hàng đợi phải chờ chỗ proxy; nó chưa được cào hay hoàn tất."""
 
 
-def _exit_ip(proxy: ProxyRow) -> str | None:
-    try:
-        url = build_proxy_url(proxy)
-        response = cffi_requests.get("https://api.ipify.org", proxies={"http": url, "https": url}, timeout=10)
-    except Exception:  # noqa: BLE001 - không đo được thì giữ nguyên cooldown
-        return None
-    ip = (response.text or "").strip()
-    return ip if response.status_code == 200 and ip.replace(".", "").isdigit() and ip.count(".") == 3 else None
+def _list_exits() -> list[Exit]:
+    """Mọi proxy public không gán tài khoản, theo thứ tự id (lấy proxy đầu tiên dùng được)."""
+    return [proxy_exit(p) for p in sorted(list_public_page_proxies(), key=lambda row: row["id"])]
 
 
-def _released_by_new_ip(cache: RedisCache, proxy: ProxyRow) -> bool:
-    """Tối đa một lần đo mỗi IP_CHECK_SECONDS cho mỗi proxy. Lúc chặn không đo được IP thì lần đo này làm mốc.
-
-    Args:
-        cache: Bộ nhớ đệm dùng cho thao tác.
-        proxy: Địa chỉ proxy dùng cho kết nối.
-    """
-    proxy_id = proxy["id"]
-    if not cache.set_nx(IP_CHECK_KEY_TMPL.format(proxy_id=proxy_id), 1, ttl_seconds=cfg_ip_check_seconds()):
-        return False
-    ip = _exit_ip(proxy)
-    if not ip:
-        return False
-    blocked_ip = cache.get(PROXY_BLOCKED_IP_KEY_TMPL.format(proxy_id=proxy_id))
-    if blocked_ip is None:
-        _remember_blocked_ip(cache, proxy_id, ip)
-        return False
-    if ip == blocked_ip or cache.get(BLOCKED_IP_KEY_TMPL.format(ip=ip)):
-        return False
-    cache.delete(COOLDOWN_KEY_TMPL.format(proxy_id=proxy_id))
-    cache.delete(STRIKES_KEY_TMPL.format(proxy_id=proxy_id))
-    cache.delete(PROXY_BLOCKED_IP_KEY_TMPL.format(proxy_id=proxy_id))
-    logger.info("public_pages_proxy_ip_changed", proxy_id=proxy_id, blocked_ip=blocked_ip, new_ip=ip)
-    return True
-
-
-def _remember_blocked_ip(cache: RedisCache, proxy_id: int, ip: str) -> None:
-    ttl = cfg_cooldown_minutes() * 60
-    cache.set(PROXY_BLOCKED_IP_KEY_TMPL.format(proxy_id=proxy_id), ip, ttl_seconds=ttl)
-    cache.set(BLOCKED_IP_KEY_TMPL.format(ip=ip), 1, ttl_seconds=ttl)
+# Hai pool dùng chung danh sách proxy nhưng khoá riêng: mở page và GraphQL lật trang bị chặn độc lập.
+_page_pool = ExitPool(
+    "public_pages",
+    _list_exits,
+    strikes=lambda: knob("fb_public_pages_block_strikes"),
+    cooldown_seconds=lambda: knob("fb_public_pages_cooldown_minutes") * 60,
+    cooldown_key=COOLDOWN_KEY_TMPL,
+    strikes_key=STRIKES_KEY_TMPL,
+    ip_release=IpRelease(
+        check_key=IP_CHECK_KEY_TMPL,
+        exit_blocked_ip_key=PROXY_BLOCKED_IP_KEY_TMPL,
+        blocked_ip_key=BLOCKED_IP_KEY_TMPL,
+        check_seconds=lambda: knob("fb_public_pages_ip_check_seconds"),
+        changed_log_event="public_pages_proxy_ip_changed",
+    ),
+    log=logger,
+)
+_feed_pool = ExitPool(
+    "public_pages_feed",
+    _list_exits,
+    strikes=lambda: knob("fb_public_pages_block_strikes"),
+    cooldown_seconds=lambda: knob("fb_public_pages_cooldown_minutes") * 60,
+    cooldown_key=FEED_COOLDOWN_KEY_TMPL,
+    strikes_key=FEED_STRIKES_KEY_TMPL,
+)
 
 
 def _pick_proxy(cache: RedisCache) -> ProxyRow | None:
@@ -188,17 +139,20 @@ def _pick_proxy(cache: RedisCache) -> ProxyRow | None:
     Returns:
         Kết quả xử lý hoặc `None` khi không tạo được kết quả.
     """
-    usable = {p["id"]: p for p in list_public_page_proxies()}
+    exits = _page_pool.exits()
     _known_ids.clear()
-    _known_ids.update(usable)
-    for proxy_id in sorted(usable):
+    _known_ids.update(int(e.key) for e in exits)
+
+    def can_start(exit_: Exit) -> bool:
+        proxy_id = int(exit_.key)
         if _active[proxy_id] >= per_proxy():
-            continue
-        if cache.get(HTML_GATE_KEY_TMPL.format(proxy_id=proxy_id)):
-            continue
-        if not cache.get(COOLDOWN_KEY_TMPL.format(proxy_id=proxy_id)) or _released_by_new_ip(cache, usable[proxy_id]):
-            return usable[proxy_id]
-    return None
+            return False
+        return not cache.get(HTML_GATE_KEY_TMPL.format(proxy_id=proxy_id))
+
+    picked = _page_pool.pick(cache, exits=exits, accept=can_start)
+    if picked is None:
+        return None
+    return picked.proxy
 
 
 def has_running_jobs() -> bool:
@@ -224,48 +178,35 @@ def _pace(cache: RedisCache, proxy_id: int) -> int:
 
 def _report(cache: RedisCache, proxy: ProxyRow, status: str, http_status: int, *, feed: bool = False) -> None:
     """feed=True: tín hiệu từ GraphQL lật trang, chỉ nghỉ phần lật trang; proxy vẫn đọc được HTML."""
-    key = (FEED_STRIKES_KEY_TMPL if feed else STRIKES_KEY_TMPL).format(proxy_id=proxy["id"])
+    exit_ = proxy_exit(proxy)
     pace = _pace(cache, proxy["id"])
     pace_key = PACE_KEY_TMPL.format(proxy_id=proxy["id"])
+    pool = _feed_pool if feed else _page_pool
     if status not in BLOCKED_STATUSES:
-        cache.delete(key)
+        pool.report(cache, exit_, blocked=False)
         if pace > 1:
             cache.set(pace_key, pace // 2, ttl_seconds=PACE_TTL_SECONDS)
         return
-    pace = min(cfg_max_pace(), pace * 2)
+    pace = min(knob("fb_public_pages_max_pace"), pace * 2)
     cache.set(pace_key, pace, ttl_seconds=PACE_TTL_SECONDS)
-    strikes = int(cache.get(key) or 0) + 1
     # Server hạn chế rõ ràng là đủ kết luận; không bao giờ gửi thêm hai job để xác nhận rate limit.
-    if status not in {"rate_limited", "access_restricted"} and strikes < cfg_block_strikes():
-        cache.set(key, strikes, ttl_seconds=cfg_cooldown_minutes() * 60)
-        return
-    cache.delete(key)
-    if feed:
-        cache.set(FEED_COOLDOWN_KEY_TMPL.format(proxy_id=proxy["id"]), status, ttl_seconds=cfg_cooldown_minutes() * 60)
-        logger.warning(
-            "public_pages_feed_blocked",
-            proxy_id=proxy["id"],
-            status=status,
-            http_status=http_status,
-            cooldown_minutes=cfg_cooldown_minutes(),
-            pace=pace,
-        )
-        return
-    cache.set(COOLDOWN_KEY_TMPL.format(proxy_id=proxy["id"]), status, ttl_seconds=cfg_cooldown_minutes() * 60)
-    cache.set(
-        IP_CHECK_KEY_TMPL.format(proxy_id=proxy["id"]),
-        1,
-        ttl_seconds=max(cfg_ip_check_seconds(), cfg_min_rest_seconds() * pace),
+    started = pool.report(
+        cache,
+        exit_,
+        blocked=True,
+        status=status,
+        immediate=status in {"rate_limited", "access_restricted"},
+        # IP đổi chưa chứng minh hạn chế đã hết: nghỉ tối thiểu MIN_REST_SECONDS x hệ số nhịp rồi mới đo IP.
+        ip_check_ttl=max(knob("fb_public_pages_ip_check_seconds"), knob("fb_public_pages_min_rest_seconds") * pace),
     )
-    # Đo trước khi job kế tiếp được gửi: IP này là IP vừa bị chặn. Cổng vừa xoay thì lần sau đo ra IP mới và chạy tiếp ngay.
-    if blocked_ip := _exit_ip(proxy):
-        _remember_blocked_ip(cache, proxy["id"], blocked_ip)
+    if not started:
+        return
     logger.warning(
-        "public_pages_proxy_blocked",
+        "public_pages_feed_blocked" if feed else "public_pages_proxy_blocked",
         proxy_id=proxy["id"],
         status=status,
         http_status=http_status,
-        cooldown_minutes=cfg_cooldown_minutes(),
+        cooldown_minutes=knob("fb_public_pages_cooldown_minutes"),
         pace=pace,
     )
 
@@ -333,8 +274,8 @@ async def run_public_page(request: dict[str, Any], *, bypass_drain: bool = False
     if not url:
         raise CrawlJobFailed("public_page request missing page_url")
     try:
-        max_pages = int(request.get("max_pages", cfg_max_pages()))
-        since_days = int(request.get("since_days", cfg_since_days()))
+        max_pages = int(request.get("max_pages", knob("fb_public_pages_max_pages")))
+        since_days = int(request.get("since_days", knob("fb_public_pages_since_days")))
         if max_pages < 0 or since_days <= 0:
             raise ValueError
     except TypeError, ValueError:
@@ -353,7 +294,7 @@ async def run_public_page(request: dict[str, Any], *, bypass_drain: bool = False
             ttl_seconds=max(1, round(html_gap_seconds() * _pace(cache, proxy["id"]))),
         )
     # Lật trang đang nghỉ: chỉ đọc bài trong HTML, không gửi GraphQL và không đụng tiến trình cửa sổ ngày.
-    if cache.get(FEED_COOLDOWN_KEY_TMPL.format(proxy_id=proxy["id"])):
+    if _feed_pool.in_cooldown(cache, proxy_exit(proxy)):
         max_pages = 1
     try:
         await _crawl_page(cache, request, url, proxy, max_pages, since_days)
@@ -408,7 +349,7 @@ async def _crawl_page(
             cache=cache,
             should_stop=lambda: is_platform_draining("facebook") or cancel_requested(run_id=run_id),
             on_batch=publish_batch,
-            request_interval=cfg_base_interval_seconds() * _pace(cache, proxy["id"]),
+            request_interval=knob("fb_public_pages_request_interval") * _pace(cache, proxy["id"]),
         )
         # Lỗi gửi Kafka không nói gì về proxy: không tính vào chặn, cũng không được coi là job sạch để giảm nhịp.
         if result.status != "ok":
@@ -418,7 +359,7 @@ async def _crawl_page(
         elif result.pagination_status != "publish_failed":
             await asyncio.to_thread(_report, cache, proxy, "ok", result.http_status)
             if result.pages_fetched > 1:
-                cache.delete(FEED_STRIKES_KEY_TMPL.format(proxy_id=proxy["id"]))
+                _feed_pool.report(cache, proxy_exit(proxy), blocked=False)
         if result.status != "ok":
             await asyncio.to_thread(_record_stats, cache, proxy["id"], result, 0)
             raise CrawlJobSkipped(f"public page {result.status}")

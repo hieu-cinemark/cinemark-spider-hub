@@ -138,27 +138,6 @@ def test_recover_only_takes_own_processing_list(monkeypatch):
     assert len(FakeCache.lists[other]) == 1
 
 
-def test_recover_ignores_legacy_list_unless_enabled(monkeypatch):
-    _setup(monkeypatch, None)
-    monkeypatch.delenv("RECOVER_LEGACY_PROCESSING", raising=False)
-    FakeCache.lists["crawl_priority:threads:processing"] = [json.dumps({"run_id": "old"})]
-    queues.recover_priority_queue("threads")
-    queues.recover_idle_queue("threads")
-    assert FakeCache.lists.get("crawl_priority:threads", []) == []
-    assert len(FakeCache.lists["crawl_priority:threads:processing"]) == 1
-
-
-def test_recover_takes_legacy_shared_processing_list(monkeypatch):
-    _setup(monkeypatch, None)
-    monkeypatch.setenv("RECOVER_LEGACY_PROCESSING", "1")
-    FakeCache.lists["crawl_priority:threads:processing"] = [json.dumps({"run_id": "old"})]
-    FakeCache.lists["crawl_idle:facebook:processing"] = [json.dumps({"run_id": "old-idle"})]
-    queues.recover_priority_queue("threads")
-    queues.recover_idle_queue("facebook")
-    assert [json.loads(r)["run_id"] for r in FakeCache.lists["crawl_priority:threads"]] == ["old"]
-    assert [json.loads(r)["run_id"] for r in FakeCache.lists["crawl_idle:facebook"]] == ["old-idle"]
-
-
 def test_idle_job_is_requeued_when_proxy_exhausted(monkeypatch):
     async def handler(request):
         raise pool.ProxyPoolExhaustedError("no proxy")

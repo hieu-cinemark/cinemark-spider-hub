@@ -25,7 +25,7 @@ import redis
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
-from social_crawler.db import d1, d1_pool
+from social_crawler.db import d1, proxies
 from social_crawler.db.proxies import ProxyRow, proxy_row
 
 logger = get_logger(__name__)
@@ -72,7 +72,7 @@ def _candidates(platform: str, pool_id: str) -> list[dict[str, Any]]:
         platform: Nền tảng có dữ liệu cần xử lý.
         pool_id: Mã định danh của `pool`.
     """
-    return d1_pool.lease_candidates(platform, pool_id)
+    return proxies.lease_candidates(platform, pool_id)
 
 
 def _mark_used(proxy_id: int) -> None:
@@ -82,7 +82,7 @@ def _mark_used(proxy_id: int) -> None:
         proxy_id: Mã định danh proxy.
     """
     try:
-        d1_pool.mark_proxy_used(proxy_id)
+        proxies.mark_proxy_used(proxy_id)
     except d1.D1Error as exc:
         logger.warning("proxy_mark_used_failed", proxy_id=proxy_id, error=exc)
 

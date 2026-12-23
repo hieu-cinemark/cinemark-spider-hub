@@ -9,4 +9,4 @@ Giá trị tinh chỉnh được từ dashboard KHÔNG để ở đây mà ở `
 |---|---|
 | `facebook.py` | URL GraphQL, ánh xạ reaction, mẫu key Redis (cache token/doc_id, trạng thái, bình luận) và các ngưỡng của Facebook. |
 | `threads.py` | URL GraphQL / text_feed, UA, mẫu key Redis, khoá chống trùng bài (`SEEN_POSTS_KEY`) và ngưỡng của Threads. |
-| `tiktok.py` | URL endpoint TikTok, mã thoát (`PROXY_EXHAUSTED_EXIT_CODE` = 75, `SEARCH_PAUSED_EXIT_CODE` = 76), khoá Redis, tham số BFS hashtag. |
+| `tiktok.py` | URL endpoint TikTok, mã thoát (`PROXY_EXHAUSTED_EXIT_CODE` = 75), khoá Redis, tham số BFS hashtag. |

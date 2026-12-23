@@ -46,7 +46,6 @@ mặc định được yield cùng với bài - truyền -a include_entities=fal
 from __future__ import annotations
 
 import asyncio
-import os
 import random
 from collections.abc import AsyncIterator, Iterator
 from datetime import date, timedelta
@@ -57,7 +56,6 @@ import scrapy
 from social_crawler.clients.kafka import RAW_POSTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache, enable_dedupe_cache
 from social_crawler.constants.facebook import (
-    MAX_CONSECUTIVE_EMPTY_NEW_PAGES,
     SEEN_ENTITIES_KEY,
     SEEN_POSTS_KEY,
     SEEN_POSTS_TTL_SECONDS,
@@ -65,6 +63,7 @@ from social_crawler.constants.facebook import (
 )
 from social_crawler.core.logger import get_logger
 from social_crawler.core.vn_time import vn_today
+from social_crawler.db.knobs import knob
 from social_crawler.runtime import deep_cursor
 from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard, save_yield
@@ -80,7 +79,6 @@ logger = get_logger(__name__)
 _TARGET_WINDOW_COUNT = 10
 # Trang tối đa của lượt tìm ở tab Video sau lượt tab Bài viết (0 = tắt) - xem start().
 # 10 -> 0 (28/10/2026, người vận hành chọn): tắt tab Video, chỉ quét tab Bài viết theo cửa sổ ngày.
-VIDEOS_PAGES = int(os.getenv("FACEBOOK_VIDEOS_PAGES", "0"))
 _MAX_AUTO_WINDOW_DAYS = 7
 
 
@@ -147,7 +145,7 @@ class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
         sweep_window_days: int = 0,
         sweep_pause_min: float = 5.0,
         sweep_pause_max: float = 12.0,
-        videos_pages: int = VIDEOS_PAGES,
+        videos_pages: int | None = None,
         account: str | None = None,
         budget_share: str | None = None,
         deep_kind: str | None = None,
@@ -206,7 +204,7 @@ class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
         # Dùng chung giữa các khoảng để cùng một bài/thực thể được hai khoảng chồng nhau trong cùng
         # lượt chạy đưa ra chỉ được yield một lần.
         self._seen_ids: set[str] = set()
-        self.videos_pages = int(videos_pages)
+        self.videos_pages = int(knob("facebook_videos_pages") if videos_pages is None else videos_pages)
         self.account = (account or "").strip() or None
         # experience.type của lượt tìm hiện tại (None = POSTS_TAB của mẫu đã bắt).
         self._experience: str | None = None
@@ -428,7 +426,7 @@ class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
                 )
                 break
 
-            if self._no_new_streak >= MAX_CONSECUTIVE_EMPTY_NEW_PAGES:
+            if self._no_new_streak >= knob("facebook_no_new_pages"):
                 self._keyword_exhausted = True
                 logger.info(
                     "keyword_skipped_no_new_posts",
@@ -437,7 +435,7 @@ class FacebookSearchSpider(CometSpiderMixin, scrapy.Spider):
                     window=window_label,
                     pages=page,
                     no_new_streak=self._no_new_streak,
-                    hint=f"{MAX_CONSECUTIVE_EMPTY_NEW_PAGES} consecutive pages with 0 new posts - skipping this keyword",
+                    hint=f"{knob('facebook_no_new_pages')} consecutive pages with 0 new posts - skipping this keyword",
                 )
                 break
 

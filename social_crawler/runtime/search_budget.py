@@ -19,73 +19,13 @@ from social_crawler.constants.facebook import ACTIVE_ACCOUNT_REDIS_KEY
 from social_crawler.core.logger import get_logger
 from social_crawler.core.vn_time import vn_now
 from social_crawler.db.accounts import get_accounts, rest_account_until
-from social_crawler.db.proxy_settings import get_setting
+from social_crawler.db.knobs import knob
 
 logger = get_logger(__name__)
 
 
 def _times(raw: str) -> list[str]:
     return [item.strip() for item in str(raw).split(",") if item.strip()]
-
-
-def cfg_daily_cap() -> int:
-    """Đọc giá trị cấu hình `daily_cap`."""
-    return int(get_setting("fb_daily_request_cap"))
-
-
-def cfg_rest_until() -> str:
-    """Đọc giá trị cấu hình `rest_until`."""
-    return str(get_setting("fb_cap_rest_until"))
-
-
-def cfg_periods() -> list[str]:
-    """Đọc giá trị cấu hình `periods`."""
-    return _times(get_setting("fb_budget_periods"))
-
-
-def cfg_fresh_share() -> float:
-    """Đọc giá trị cấu hình `fresh_share`."""
-    return float(get_setting("fb_fresh_share"))
-
-
-def cfg_hourly_cap() -> int:
-    """Đọc giá trị cấu hình `hourly_cap`."""
-    return int(get_setting("fb_hourly_request_cap"))
-
-
-def cfg_threads_hourly_cap() -> int:
-    """Đọc giá trị cấu hình `threads_hourly_cap`."""
-    return int(get_setting("threads_hourly_request_cap"))
-
-
-def cfg_fresh_periods() -> list[str]:
-    """Đọc giá trị cấu hình `fresh_periods`."""
-    return _times(get_setting("fb_fresh_periods"))
-
-
-def cfg_deep_periods() -> list[str]:
-    """Đọc giá trị cấu hình `deep_periods`."""
-    return _times(get_setting("fb_deep_periods"))
-
-
-def cfg_ramp() -> list[float]:
-    """Đọc giá trị cấu hình `ramp`."""
-    return [float(x) for x in _times(get_setting("fb_new_account_ramp"))]
-
-
-def cfg_new_account_daily_cap() -> int:
-    """Đọc giá trị cấu hình `new_account_daily_cap`."""
-    return int(get_setting("fb_new_account_daily_cap"))
-
-
-def cfg_restart_daily_caps() -> list[int]:
-    """Đọc giá trị cấu hình `restart_daily_caps`."""
-    return [int(x) for x in _times(get_setting("fb_restart_daily_caps"))]
-
-
-def cfg_restart_idle_days() -> int:
-    """Đọc giá trị cấu hình `restart_idle_days`."""
-    return int(get_setting("fb_restart_idle_days"))
 
 
 # Hết hạn mức là hành vi dự kiến, không phải sự cố: log mức info (warning tự gửi Telegram - mỗi tài khoản một tin mỗi ngày).
@@ -173,9 +113,9 @@ def new_account_cap(account: str | None, cache: RedisCache | None = None, now: d
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
         now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
     """
-    if cfg_daily_cap() > 0 or cfg_new_account_daily_cap() <= 0 or not is_new_account(account):
+    if knob("fb_daily_request_cap") > 0 or knob("fb_new_account_daily_cap") <= 0 or not is_new_account(account):
         return 0
-    return max(1, int(cfg_new_account_daily_cap() * ramp_factor(str(account), cache, now)))
+    return max(1, int(knob("fb_new_account_daily_cap") * ramp_factor(str(account), cache, now)))
 
 
 def _first_day_key(account: str) -> str:
@@ -191,25 +131,25 @@ def _last_crawl_key(account: str) -> str:
 
 
 def _idle_since(last: object, today: date) -> bool:
-    return not last or (today - date.fromisoformat(str(last))).days >= cfg_restart_idle_days()
+    return not last or (today - date.fromisoformat(str(last))).days >= knob("fb_restart_idle_days")
 
 
 def restart_daily_cap(account: str, cache: RedisCache, today: date) -> int | None:
     """Trần ngày trong giai đoạn tăng dần sau khi nghỉ; None khi đã qua giai đoạn này."""
-    if not cfg_restart_daily_caps():
+    if not knob("fb_restart_daily_caps"):
         return None
     start = cache.get(_restart_key(account))
     if not start or _idle_since(cache.get(_last_crawl_key(account)), today):
-        return cfg_restart_daily_caps()[0]
+        return knob("fb_restart_daily_caps")[0]
     days = (today - date.fromisoformat(str(start))).days
-    return cfg_restart_daily_caps()[days] if 0 <= days < len(cfg_restart_daily_caps()) else None
+    return knob("fb_restart_daily_caps")[days] if 0 <= days < len(knob("fb_restart_daily_caps")) else None
 
 
 def _note_crawl_day(account: str, cache: RedisCache, now: datetime) -> None:
     today = now.date()
     if _idle_since(cache.get(_last_crawl_key(account)), today) or not cache.get(_restart_key(account)):
         cache.set(_restart_key(account), today.isoformat(), ttl_seconds=_FIRST_DAY_TTL_SECONDS)
-        logger.info("facebook_restart_ramp_started", account=account, daily_caps=cfg_restart_daily_caps())
+        logger.info("facebook_restart_ramp_started", account=account, daily_caps=knob("fb_restart_daily_caps"))
     cache.set(_last_crawl_key(account), today.isoformat(), ttl_seconds=_FIRST_DAY_TTL_SECONDS)
 
 
@@ -226,8 +166,8 @@ def ramp_factor(account: str | None, cache: RedisCache | None = None, now: datet
     cache = cache or RedisCache()
     now = now or vn_now()
     factor = _new_account_factor(account, cache, now)
-    cap = restart_daily_cap(account, cache, now.date()) if cfg_daily_cap() > 0 else None
-    return min(factor, cap / cfg_daily_cap()) if cap else factor
+    cap = restart_daily_cap(account, cache, now.date()) if knob("fb_daily_request_cap") > 0 else None
+    return min(factor, cap / knob("fb_daily_request_cap")) if cap else factor
 
 
 def _new_account_factor(account: str, cache: RedisCache, now: datetime) -> float:
@@ -238,14 +178,14 @@ def _new_account_factor(account: str, cache: RedisCache, now: datetime) -> float
         cache: Bộ nhớ đệm dùng cho thao tác.
         now: Thời điểm dùng làm mốc để tính toán.
     """
-    if not cfg_ramp() or account.strip().lower() not in _new_account_keys():
+    if not knob("fb_new_account_ramp") or account.strip().lower() not in _new_account_keys():
         return 1.0
     today = now.date()
     first = cache.get(_first_day_key(account))
     if not first:
-        return cfg_ramp()[0]
+        return knob("fb_new_account_ramp")[0]
     days = (today - date.fromisoformat(str(first))).days
-    return cfg_ramp()[days] if 0 <= days < len(cfg_ramp()) else 1.0
+    return knob("fb_new_account_ramp")[days] if 0 <= days < len(knob("fb_new_account_ramp")) else 1.0
 
 
 def _note_first_crawl_day(account: str, cache: RedisCache, now: datetime) -> None:
@@ -255,12 +195,18 @@ def _note_first_crawl_day(account: str, cache: RedisCache, now: datetime) -> Non
 
 def share_cap(share: str) -> int:
     """Trần trong ngày của một phần (fresh/deep) cho mỗi tài khoản; hai phần cộng lại đúng DAILY_CAP."""
-    fresh = math.ceil(cfg_daily_cap() * cfg_fresh_share())
-    return fresh if share == "fresh" else cfg_daily_cap() - fresh
+    fresh = math.ceil(knob("fb_daily_request_cap") * knob("fb_fresh_share"))
+    return fresh if share == "fresh" else knob("fb_daily_request_cap") - fresh
 
 
 def hourly_cap(platform: str) -> int:
-    return cfg_hourly_cap() if platform == "facebook" else cfg_threads_hourly_cap() if platform == "threads" else 0
+    return (
+        knob("fb_hourly_request_cap")
+        if platform == "facebook"
+        else knob("threads_hourly_request_cap")
+        if platform == "threads"
+        else 0
+    )
 
 
 def _incr(cache: RedisCache, key: str, ttl: int) -> int:
@@ -275,13 +221,13 @@ def count_request(account: str, cache: RedisCache | None = None, share: str | No
     cache = cache or RedisCache()
     now = vn_now()
     count = _incr(cache, _key(account, now), _TTL_SECONDS)
-    if cfg_ramp() and count == 1:
+    if knob("fb_new_account_ramp") and count == 1:
         _note_first_crawl_day(account, cache, now)
-    if cfg_restart_daily_caps() and count == 1:
+    if knob("fb_restart_daily_caps") and count == 1:
         _note_crawl_day(account, cache, now)
     if share in SHARES:
         _incr(cache, _share_key(account, share, now), _TTL_SECONDS)
-    if cfg_hourly_cap() > 0:
+    if knob("fb_hourly_request_cap") > 0:
         _incr(cache, _hour_key("facebook", account, now), _HOUR_TTL_SECONDS)
     return count
 
@@ -348,7 +294,9 @@ def hour_cap_reached(platform: str, account: str | None, cache: RedisCache | Non
 
 
 def _period_starts(now: datetime) -> list[datetime]:
-    return sorted(now.replace(hour=int(p[:2]), minute=int(p[3:5]), second=0, microsecond=0) for p in cfg_periods())
+    return sorted(
+        now.replace(hour=int(p[:2]), minute=int(p[3:5]), second=0, microsecond=0) for p in knob("fb_budget_periods")
+    )
 
 
 def allowed_now(now: datetime | None = None) -> int:
@@ -359,22 +307,22 @@ def allowed_now(now: datetime | None = None) -> int:
     Args:
         now: Thời điểm dùng làm mốc để tính toán (mặc định `None`).
     """
-    if cfg_daily_cap() <= 0 or not cfg_periods() or cfg_fresh_share() > 0:
-        return cfg_daily_cap()
+    if knob("fb_daily_request_cap") <= 0 or not knob("fb_budget_periods") or knob("fb_fresh_share") > 0:
+        return knob("fb_daily_request_cap")
     now = now or vn_now()
     started = sum(1 for start in _period_starts(now) if start <= now) or len(
-        cfg_periods()
+        knob("fb_budget_periods")
     )  # trước buổi đầu: giờ yên lặng
-    return -(-cfg_daily_cap() * started // len(cfg_periods()))
+    return -(-knob("fb_daily_request_cap") * started // len(knob("fb_budget_periods")))
 
 
 def hard_cap() -> int:
-    return int(allowed_now() * HARD_CAP_FACTOR) if cfg_daily_cap() > 0 else 0
+    return int(allowed_now() * HARD_CAP_FACTOR) if knob("fb_daily_request_cap") > 0 else 0
 
 
 def _rest_end(now: datetime, used: int) -> datetime:
     """Hết cả ngày -> nghỉ tới REST_UNTIL sáng mai; mới hết phần của buổi -> nghỉ tới đầu buổi kế tiếp."""
-    if used < cfg_daily_cap():
+    if used < knob("fb_daily_request_cap"):
         upcoming = [start for start in _period_starts(now) if start > now]
         if upcoming:
             return upcoming[0]
@@ -382,7 +330,9 @@ def _rest_end(now: datetime, used: int) -> datetime:
 
 
 def next_rest_end(now: datetime) -> datetime:
-    end = now.replace(hour=int(cfg_rest_until()[:2]), minute=int(cfg_rest_until()[3:5]), second=0, microsecond=0)
+    end = now.replace(
+        hour=int(knob("fb_cap_rest_until")[:2]), minute=int(knob("fb_cap_rest_until")[3:5]), second=0, microsecond=0
+    )
     return end if end > now else end + timedelta(days=1)
 
 
@@ -410,7 +360,7 @@ def ensure_budget(cache: RedisCache | None = None, account: str | None = None) -
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
         account: Tài khoản dùng cho thao tác (mặc định `None`).
     """
-    if cfg_daily_cap() <= 0:
+    if knob("fb_daily_request_cap") <= 0:
         return _ensure_new_account_budget(cache or RedisCache(), account)
     cache = cache or RedisCache()
     now = vn_now()
@@ -477,8 +427,8 @@ def share_allowed_now(share: str, now: datetime | None = None) -> int:
     """Phần `share` được dùng tính tới lúc này: "fresh" mở 1/len(FRESH_PERIODS) ở mỗi lượt bài mới, "deep" mở mỗi giờ
     (DEEP_PERIODS); phần chưa dùng cộng dồn. Trước mốc đầu tiên trong ngày: 0 (giờ yên lặng / nuôi tài khoản)."""
     cap = share_cap(share)
-    periods = cfg_fresh_periods() if share == "fresh" else cfg_deep_periods()
-    if cfg_daily_cap() <= 0 or not periods:
+    periods = knob("fb_fresh_periods") if share == "fresh" else knob("fb_deep_periods")
+    if knob("fb_daily_request_cap") <= 0 or not periods:
         return cap
     now = now or vn_now()
     starts = [now.replace(hour=int(p[:2]), minute=int(p[3:5]), second=0, microsecond=0) for p in periods]
@@ -491,7 +441,7 @@ def share_available(
 ) -> bool:
     """Phần `share` (fresh/deep) của tài khoản còn request lúc này không. Hết phần thì KHÔNG cho tài khoản nghỉ - nó vẫn
     làm được phần kia; làn đổi sang tài khoản còn phần (lanes._ready_accounts) hoặc job bị bỏ qua."""
-    if cfg_daily_cap() <= 0 or share not in SHARES:
+    if knob("fb_daily_request_cap") <= 0 or share not in SHARES:
         return True
     cache = cache or RedisCache()
     account = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY)
@@ -513,7 +463,7 @@ def record_search(cache: RedisCache | None = None, account: str | None = None) -
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
         account: Tài khoản dùng cho thao tác (mặc định `None`).
     """
-    if cfg_daily_cap() <= 0:
+    if knob("fb_daily_request_cap") <= 0:
         return
     cache = cache or RedisCache()
     active = account or cache.get(ACTIVE_ACCOUNT_REDIS_KEY)
@@ -526,5 +476,5 @@ def record_search(cache: RedisCache | None = None, account: str | None = None) -
             used_deep=used_share(str(active), "deep", cache),
             used_this_hour=used_this_hour("facebook", str(active), cache),
             allowed_now=allowed_now(),
-            cap=cfg_daily_cap(),
+            cap=knob("fb_daily_request_cap"),
         )

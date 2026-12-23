@@ -165,7 +165,7 @@ def iso(value: datetime | str | None = None) -> str:
 
 # Bộ chuyển đổi kiểu connect() cho script vận hành
 # Script trong scripts/ viết SQL đơn giản theo kiểu Postgres (`%s`, `= true`, conn.execute(...).fetchone()). Code chạy thật của crawler
-# KHÔNG đi qua đây (nó dùng db/d1_pool.py với SQL SQLite viết riêng) - chỉ script dùng, để khỏi viết lại từng câu.
+# KHÔNG đi qua đây (nó dùng db/accounts.py, db/proxies.py với SQL SQLite viết riêng) - chỉ script dùng, để khỏi viết lại từng câu.
 _BOOL = re.compile(r"(?<![\w'\"])(true|false)(?![\w'\"])", re.IGNORECASE)
 
 _ANY = re.compile(r"=\s*ANY\(\s*%s\s*\)", re.IGNORECASE)

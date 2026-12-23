@@ -381,14 +381,6 @@ def test_recover_only_takes_own_processing_list(cache, monkeypatch):
     assert len(cache._list(other_key)) == 1  # của tiến trình khác vẫn nằm nguyên
 
 
-def test_recover_takes_old_shared_processing_list_once(cache):
-    legacy_key = f"{TIKTOK_QUEUE_KEY}:processing"
-    cache._list(legacy_key).insert(0, json.dumps({"platform": "tiktok", "run_id": "old"}))
-    queues.recover_tiktok_queue()
-    assert [item["run_id"] for item in cache.queued()] == ["old"]
-    assert cache._list(legacy_key) == []
-
-
 def test_recover_clears_own_locks_and_old_kafka_job_key(cache):
     cache.values["crawl_tiktok:lock:search:k1"] = f"{lanes.INSTANCE_ID}:2"
     cache.values["crawl_tiktok:lock:search:k2"] = "another-host:1"
@@ -399,18 +391,15 @@ def test_recover_clears_own_locks_and_old_kafka_job_key(cache):
     assert "crawl_job:tiktok" not in cache.values
 
 
-def test_recover_youtube_only_takes_own_and_legacy_lists(cache):
+def test_recover_youtube_only_takes_own_list(cache):
     own_key = youtube_job.PROCESSING_KEY
-    other_key = f"{youtube_job.LEGACY_PROCESSING_KEY}:another-host"
+    other_key = f"{youtube_job.PROCESSING_KEY_PREFIX}:another-host"
     assert own_key.endswith(lanes.INSTANCE_ID)
     cache._list(own_key).insert(0, json.dumps({"platform": "youtube", "run_id": "mine"}))
     cache._list(other_key).insert(0, json.dumps({"platform": "youtube", "run_id": "theirs", "type": "comments"}))
-    cache._list(youtube_job.LEGACY_PROCESSING_KEY).insert(
-        0, json.dumps({"platform": "youtube", "run_id": "old", "type": "comments"})
-    )
     queues.recover_youtube_queue()
     assert [json.loads(raw)["run_id"] for raw in cache._list(youtube_job.SEARCH_QUEUE_KEY)] == ["mine"]
-    assert [json.loads(raw)["run_id"] for raw in cache._list(youtube_job.COMMENTS_QUEUE_KEY)] == ["old"]
+    assert cache._list(youtube_job.COMMENTS_QUEUE_KEY) == []
     assert len(cache._list(other_key)) == 1
 
 

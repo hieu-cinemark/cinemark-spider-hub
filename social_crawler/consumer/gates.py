@@ -24,7 +24,7 @@ from social_crawler.consumer.common import (
 from social_crawler.core.vn_time import vn_now
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lanes, pool, search_budget
-from social_crawler.runtime.task_queue import finish_task, is_platform_draining
+from social_crawler.runtime.task_state import finish_task, is_platform_draining
 from social_crawler.spiders.facebook.auth.public_comments import public_comment_proxy_ids, queue_hold_reason
 
 # Nhịp giữa hai job và giờ yên lặng (18/11/2026: từ env sang proxy_settings, sửa ở dashboard > Settings > Proxy > "Nhịp job

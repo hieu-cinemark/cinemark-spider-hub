@@ -322,7 +322,7 @@ def test_ensure_facebook_session_skips_account_owned_by_other_host(monkeypatch, 
 
 
 def test_missing_session_host_column_is_tolerated(monkeypatch):
-    from social_crawler.db import d1, d1_pool
+    from social_crawler.db import accounts, d1
 
     queries = []
 
@@ -344,14 +344,14 @@ def test_missing_session_host_column_is_tolerated(monkeypatch):
 
     monkeypatch.setattr(d1, "query", fake_query)
 
-    rows = d1_pool.get_accounts("facebook")
+    rows = accounts.get_accounts("facebook")
 
     assert len(rows) == 1
     assert rows[0]["session_host"] is None
-    assert d1_pool.session_host_available() is False
-    assert d1_pool.get_session_host("facebook", ACCOUNT) is None
-    assert d1_pool.claim_session_host("facebook", ACCOUNT, "mac") is False
-    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    assert accounts.session_host_available() is False
+    assert accounts.get_session_host("facebook", ACCOUNT) is None
+    assert accounts.claim_session_host("facebook", ACCOUNT, "mac") is False
+    monkeypatch.setattr(accounts, "_session_host_available", True)
 
 
 def _fake_connection(host, port, db=0):

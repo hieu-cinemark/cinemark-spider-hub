@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from social_crawler.consumer.jobs import search as crc
+from tests.support import cfg
 
 
 class _FixedDate(date):
@@ -16,16 +17,16 @@ class _FixedDate(date):
 
 
 def test_full_sweep_once_a_week_per_keyword(monkeypatch) -> None:
-    """Chế độ quét ngắn hằng ngày (FACEBOOK_DAILY_SWEEP_DAYS=4) - không còn là mặc định từ 28/10/2026."""
+    """Chế độ quét ngắn hằng ngày (facebook_daily_sweep_days=4) - không còn là mặc định từ 28/10/2026."""
     monkeypatch.setattr(crc, "vn_today", lambda: _FixedDate.current)
-    monkeypatch.setattr(crc, "DAILY_SWEEP_DAYS", 4)
+    cfg("facebook_daily_sweep_days", 4)
     for keyword_id in ("kw_a", "kw_b", "kw_c"):
         days = []
         for offset in range(crc.FULL_SWEEP_EVERY_DAYS):
             _FixedDate.current = date(2026, 10, 19) + timedelta(days=offset)
             days.append(crc._sweep_days_for({"keyword_id": keyword_id}))
         assert days.count(crc.DEFAULT_SWEEP_DAYS) == 1
-        assert days.count(crc.DAILY_SWEEP_DAYS) == crc.FULL_SWEEP_EVERY_DAYS - 1
+        assert days.count(4) == crc.FULL_SWEEP_EVERY_DAYS - 1
 
 
 def test_explicit_dates_and_missing_keyword_unchanged(monkeypatch) -> None:
@@ -34,7 +35,7 @@ def test_explicit_dates_and_missing_keyword_unchanged(monkeypatch) -> None:
 
 
 def test_default_sweeps_the_full_window_every_run(monkeypatch) -> None:
-    """28/10/2026: mặc định (DAILY_SWEEP_DAYS=0) mọi lượt đều quét đủ DEFAULT_SWEEP_DAYS ngày."""
-    monkeypatch.setattr(crc, "DAILY_SWEEP_DAYS", 0)
+    """28/10/2026: mặc định (facebook_daily_sweep_days=0) mọi lượt đều quét đủ DEFAULT_SWEEP_DAYS ngày."""
+    cfg("facebook_daily_sweep_days", 0)
     for keyword_id in ("kw_a", "kw_b", "kw_c"):
         assert crc._sweep_days_for({"keyword_id": keyword_id}) == crc.DEFAULT_SWEEP_DAYS

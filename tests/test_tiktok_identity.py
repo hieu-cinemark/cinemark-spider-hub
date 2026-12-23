@@ -93,7 +93,7 @@ def test_is_logged_in_cookie_header_and_json():
 
 
 def test_cookie_map_drops_split_value_promoted_to_name():
-    from social_crawler.spiders.tiktok.auth.cookies import cookie_map
+    from social_crawler.spiders.common.session_state import cookie_map
 
     raw = (
         "ttwid=abc; sessionid=xyz; M.C539_BAY.junk|uuid|user@example.com|tt_csrf_token=realcsrf; tt_csrf_token=realcsrf"

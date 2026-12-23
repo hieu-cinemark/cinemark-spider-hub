@@ -6,6 +6,8 @@ import json
 from typing import ClassVar
 
 from social_crawler.consumer.jobs import post_metrics as job
+from social_crawler.db import knobs
+from social_crawler.runtime import exit_pool
 from social_crawler.spiders.facebook.features.post_metrics import post_metrics as pm
 from social_crawler.spiders.facebook.features.post_metrics.post_metrics import FetchResult
 
@@ -91,7 +93,7 @@ def _settings(monkeypatch, **overrides):
         "fb_logged_out_jitter_seconds": 0.0,
         **overrides,
     }
-    monkeypatch.setattr(job, "get_setting", lambda key: values[key])
+    monkeypatch.setattr(knobs, "get_setting", lambda key: values[key])
 
 
 def _setup(monkeypatch, results: dict[str, FetchResult], proxies=(10, 11)):
@@ -107,7 +109,7 @@ def _setup(monkeypatch, results: dict[str, FetchResult], proxies=(10, 11)):
     monkeypatch.setattr(job, "KafkaPublisher", FakePublisher)
     monkeypatch.setattr(job, "fetch_post_metrics", fake_fetch)
     monkeypatch.setattr(job, "stopped_for", lambda **_: False)
-    monkeypatch.setattr(job, "build_proxy_url", lambda p: f"http://proxy{p['id']}")
+    monkeypatch.setattr(exit_pool, "build_proxy_url", lambda p: f"http://proxy{p['id']}")
     _settings(monkeypatch)
     monkeypatch.setattr(job, "_usable_proxies", lambda: [{"id": i, "url": f"h{i}:1"} for i in proxies])
     return cache, calls

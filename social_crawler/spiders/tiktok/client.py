@@ -45,8 +45,8 @@ from social_crawler.core.logger import get_logger
 from social_crawler.db.proxies import platform_has_any_proxy
 from social_crawler.db.proxy_settings import get_provider, get_setting
 from social_crawler.runtime import pool
+from social_crawler.spiders.common.session_state import cookie_map
 from social_crawler.spiders.tiktok.auth.accounts import is_logged_in_cookie, next_account
-from social_crawler.spiders.tiktok.auth.cookies import cookie_map
 from social_crawler.spiders.tiktok.signature.common import fresh_f8
 from social_crawler.spiders.tiktok.signature.dynosaur import get_X_Dynosaur
 from social_crawler.spiders.tiktok.signature.gnarly import get_X_Gnarly

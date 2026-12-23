@@ -62,7 +62,6 @@ thật, không ngủ theo thời gian nghỉ thật - test nào cần thì tự 
 | `test_tiktok_lanes.py` | Lane TikTok: mỗi lane giữ port proxy riêng; một lane (mặc định) giữ hành vi cũ. |
 | `test_tiktok_paging.py` | TikTok: thử lại lần gọi có ký đầu tiên, cỡ trang comment, đổi danh tính khi lật trang video kênh. |
 | `test_tiktok_reply_isolation.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
-| `test_tiktok_search_pause.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
 | `test_youtube.py` | YouTube (logic chép từ data-miner): đọc số, thời gian tương đối, Shorts, token trang, định tuyến job. |
 | `test_youtube_transcripts.py` | (chưa có mô tả đầu file - đọc trực tiếp) |
 

@@ -45,6 +45,7 @@ def _spider(monkeypatch, **settings: Any) -> hashtag_module.TikTokHashtagSearchS
     }
     defaults.update(settings)
     monkeypatch.setattr(hashtag_module, "get_setting", lambda key: defaults.get(key, 0))
+    monkeypatch.setattr(hashtag_module, "get_setting_or", lambda key, default: defaults.get(key, default))
     spider = hashtag_module.TikTokHashtagSearchSpider(hashtag="phimviet", count=30, max_pages=2, dedupe="false")
     spider._kafka = _StubKafka()
     return spider

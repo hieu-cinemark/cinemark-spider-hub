@@ -10,7 +10,7 @@ from typing import Any
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants import META_PLATFORMS
-from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE, SEARCH_PAUSED_EXIT_CODE
+from social_crawler.constants.tiktok import PROXY_EXHAUSTED_EXIT_CODE
 from social_crawler.core.logger import get_logger
 from social_crawler.db.proxy_settings import get_setting_or
 from social_crawler.runtime import pool
@@ -48,8 +48,6 @@ PLATFORM_CONSUMER_GROUPS = {
 # (consumer/queues.run_tiktok_lane) lấy ra chạy - số job song song không phụ thuộc số partition của crawl_requests.
 TIKTOK_QUEUE_KEY = "crawl_tiktok:queue"
 # Danh sách đang chạy riêng theo từng instance (consumer/queues.TIKTOK_PROCESSING_KEY): restart một tiến trình chỉ trả job của chính nó.
-# Khoá chung cũ (trước 12/12/2026) chỉ còn được đọc một lần lúc khởi động để trả job còn sót.
-TIKTOK_LEGACY_PROCESSING_KEY = "crawl_tiktok:queue:processing"
 
 
 def enabled_platforms() -> list[str]:
@@ -133,10 +131,6 @@ class CrawlJobSkipped(Exception):
     bắt đầu)."""
 
 
-class TikTokSearchPaused(CrawlJobSkipped):
-    """Tìm từ khoá TikTok đang nghỉ vì IP bị phạt (spiders/tiktok/search_pause.py): job gộp bỏ phần này, vẫn chạy hashtag."""
-
-
 class CrawlJobRetryable(Exception):
     """Lượt crawl hỏng vì hạ tầng, bản thân request không sao (item không publish được lên Kafka): consumer xếp lại như
     lỗi cạn proxy, không ghi dấu đã xong."""
@@ -161,9 +155,6 @@ def raise_for_returncode(returncode: int, context: str) -> None:
         raise pool.ProxyPoolExhaustedError(context)
     if returncode == CRAWL_OUTCOME_CANCELLED_EXIT_CODE:
         raise CrawlJobSkipped(f"{context} cancelled")
-    if returncode == SEARCH_PAUSED_EXIT_CODE:
-        logger.info("subprocess_tiktok_search_paused", context=context)
-        raise TikTokSearchPaused(f"{context} tiktok search paused")
     if returncode == CRAWL_OUTCOME_RETRYABLE_EXIT_CODE:
         logger.warning("subprocess_publish_failed_retrying", context=context)
         raise CrawlJobRetryable(context)

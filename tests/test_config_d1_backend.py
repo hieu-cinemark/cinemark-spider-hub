@@ -127,11 +127,11 @@ def test_d1_query_errors(monkeypatch):
 
 
 def test_script_connect_translates_postgres_style_sql(monkeypatch):
-    from social_crawler.db import script_connect
+    from social_crawler.db import d1
 
     seen = []
     monkeypatch.setattr(d1, "query", lambda sql, params=None: seen.append((sql, params)) or [{"id": 1}])
-    with script_connect.connect() as conn:
+    with d1.connect() as conn:
         one = conn.execute(
             "SELECT id FROM platform_proxies WHERE id = %s AND enabled = true AND note = 'true'", (7,)
         ).fetchone()
@@ -142,11 +142,11 @@ def test_script_connect_translates_postgres_style_sql(monkeypatch):
 
 
 def test_script_connect_translates_any_with_a_list_parameter(monkeypatch):
-    from social_crawler.db import script_connect
+    from social_crawler.db import d1
 
     seen = []
     monkeypatch.setattr(d1, "query", lambda sql, params=None: seen.append((sql, params)) or [])
-    with script_connect.connect() as conn:
+    with d1.connect() as conn:
         conn.execute("SELECT id FROM platform_accounts WHERE id = ANY(%s) ORDER BY id", ([63, 128],))
     assert seen[0] == (
         "SELECT id FROM platform_accounts WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",

@@ -32,16 +32,11 @@ from social_crawler.constants.threads import (
     DEFAULT_ACCOUNT_KEY,
     GRAPHQL_URL,
     IG_APP_ID,
-    LONG_PAUSE_CHANCE,
-    LONG_PAUSE_MAX_SECONDS,
-    LONG_PAUSE_MIN_SECONDS,
     MAX_RETRIES,
-    MIN_REQUEST_INTERVAL_SECONDS,
     PROFILE_DOC_ID,
     PROFILE_FRIENDLY_NAME,
     PROFILE_ROOT_FIELD,
     PROFILE_VARIABLES_TEMPLATE,
-    REQUEST_INTERVAL_JITTER_SECONDS,
     REST_READ_UA,
     RETRY_BACKOFF_BASE_SECONDS,
     RETRY_BACKOFF_JITTER_SECONDS,
@@ -49,6 +44,7 @@ from social_crawler.constants.threads import (
     THROTTLE_REDIS_KEY_TMPL,
 )
 from social_crawler.core.logger import get_logger
+from social_crawler.db.knobs import KNOBS, knob
 from social_crawler.runtime import pool
 from social_crawler.spiders.common.comet_errors import (
     CheckpointRequiredError,
@@ -83,11 +79,12 @@ class ThreadsGraphQLClient(CometGraphQLClient):
     DEFAULT_ACCOUNT_KEY = DEFAULT_ACCOUNT_KEY
     GRAPHQL_URL = GRAPHQL_URL
     MAX_RETRIES = MAX_RETRIES
-    MIN_REQUEST_INTERVAL_SECONDS = MIN_REQUEST_INTERVAL_SECONDS
-    REQUEST_INTERVAL_JITTER_SECONDS = REQUEST_INTERVAL_JITTER_SECONDS
-    LONG_PAUSE_CHANCE = LONG_PAUSE_CHANCE
-    LONG_PAUSE_MIN_SECONDS = LONG_PAUSE_MIN_SECONDS
-    LONG_PAUSE_MAX_SECONDS = LONG_PAUSE_MAX_SECONDS
+    # Mặc định lấy từ bảng KNOBS; giá trị đang chỉnh trên dashboard được nạp lúc khởi tạo (_load_pacing).
+    MIN_REQUEST_INTERVAL_SECONDS = KNOBS["threads_request_interval_seconds"].default
+    REQUEST_INTERVAL_JITTER_SECONDS = KNOBS["threads_request_jitter_seconds"].default
+    LONG_PAUSE_CHANCE = KNOBS["threads_long_pause_chance"].default
+    LONG_PAUSE_MIN_SECONDS = KNOBS["threads_long_pause_min_seconds"].default
+    LONG_PAUSE_MAX_SECONDS = KNOBS["threads_long_pause_max_seconds"].default
     RETRY_BACKOFF_BASE_SECONDS = RETRY_BACKOFF_BASE_SECONDS
     RETRY_BACKOFF_JITTER_SECONDS = RETRY_BACKOFF_JITTER_SECONDS
     THROTTLE_REDIS_KEY_TMPL = THROTTLE_REDIS_KEY_TMPL
@@ -106,6 +103,14 @@ class ThreadsGraphQLClient(CometGraphQLClient):
             }
         )
         return headers
+
+    def _load_pacing(self) -> None:
+        """Nạp giãn cách request đang chỉnh ở proxy_settings (dashboard), thay cho mặc định của lớp."""
+        self.MIN_REQUEST_INTERVAL_SECONDS = knob("threads_request_interval_seconds")
+        self.REQUEST_INTERVAL_JITTER_SECONDS = knob("threads_request_jitter_seconds")
+        self.LONG_PAUSE_CHANCE = knob("threads_long_pause_chance")
+        self.LONG_PAUSE_MIN_SECONDS = knob("threads_long_pause_min_seconds")
+        self.LONG_PAUSE_MAX_SECONDS = knob("threads_long_pause_max_seconds")
 
     def search(self, query: str, count: int = 10, cursor: str | None = None, recent: bool = False) -> dict[str, Any]:
         """Lấy một trang kết quả tìm kiếm (trang đầu khi cursor là None). recent=True = tab "Gần đây" (mới nhất trước)."""

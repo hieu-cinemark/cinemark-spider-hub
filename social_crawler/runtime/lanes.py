@@ -1,4 +1,4 @@
-"""Làn Facebook chạy song song (24/10/2026): FACEBOOK_LANES consumer Kafka cùng group (topic crawl_requests cần >= số
+"""Làn Facebook chạy song song (24/10/2026): facebook_lanes (proxy_settings) consumer Kafka cùng group (topic crawl_requests cần >= số
 làn partition - message có key facebook:<keyword_id> nên tự rải đều), mỗi làn giữ CỐ ĐỊNH một tài khoản tới REST_UNTIL
 sáng hôm sau (proxy chọn theo từng job, runtime/proxy_lease.py). Hai làn không bao giờ dùng chung tài khoản (khoá SET NX).
 
@@ -29,12 +29,19 @@ from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
 from social_crawler.core.vn_time import vn_now
 from social_crawler.db.accounts import get_accounts, get_accounts_by_check_status
+from social_crawler.db.knobs import knob
 from social_crawler.runtime import account_lease, session_owner
 from social_crawler.spiders.facebook.auth.accounts import account_key as fb_account_key
 
 logger = get_logger(__name__)
 
-LANES = max(1, int(os.getenv("FACEBOOK_LANES", "2")))
+
+def lane_count() -> int:
+    """Số làn Facebook chạy song song trong tiến trình này (proxy_settings.facebook_lanes, mỗi làn một consumer Kafka). Chỉ đọc lúc
+    khởi động consumer, nên đổi số làn cần restart."""
+    return knob("facebook_lanes")
+
+
 # Lane TikTok: số worker đọc hàng đợi Redis lúc khởi động là TIKTOK_MAX_LANES (runtime/tiktok_slots.py; TIKTOK_LANES là tên cũ), số job chạy
 # thật song song đổi được ở dashboard (proxy_settings.tiktok_lanes). Job TikTok dùng danh tính khách, không dùng tài khoản,
 # nên lane chỉ giữ port proxy của nó (xem clients/proxy_provider.lease_proxy) - không chia sẻ trạng thái tài khoản với các
@@ -124,7 +131,6 @@ def _ready_accounts(cache: RedisCache, share: str | None = None, *, ignore_hour_
     from social_crawler.accounts.warmup import unwarmed_account_ids
     from social_crawler.runtime.search_budget import (
         allowed_now,
-        cfg_daily_cap,
         hour_cap_reached,
         new_account_cap,
         ramp_factor,
@@ -149,7 +155,7 @@ def _ready_accounts(cache: RedisCache, share: str | None = None, *, ignore_hour_
         # Cùng ngưỡng với search_budget.ensure_budget (kể cả giai đoạn tài khoản mới / tăng dần sau khi nghỉ). Trước 18/11/2026
         # ở đây chỉ so với hạn mức đầy đủ: làn nhận tài khoản đang trong giai đoạn tăng dần, ensure_budget lập tức cho nó nghỉ
         # và nhả ra, mỗi buổi một lần.
-        if cfg_daily_cap() > 0 and used >= int(allowed * ramp_factor(key, cache)):
+        if knob("fb_daily_request_cap") > 0 and used >= int(allowed * ramp_factor(key, cache)):
             continue
         new_cap = new_account_cap(key, cache)
         if new_cap and used >= new_cap:
@@ -254,7 +260,7 @@ def other_lane_has_account(lane: int, cache: RedisCache | None = None) -> bool:
         cache: Bộ nhớ đệm dùng cho thao tác (mặc định `None`).
     """
     cache = cache or RedisCache()
-    for other in range(LANES):
+    for other in range(lane_count()):
         held = cache.get(_lane_key(other)) if other != lane else None
         if held and _lane_of_lock(cache.get(_LOCK_KEY.format(account=held))) == other:
             return True

@@ -28,7 +28,7 @@ from social_crawler.consumer.common import (
 )
 from social_crawler.core.crawl_outcome import CANCELLED, FAILED, OUTCOME_FILE_ENV, PARTIAL
 from social_crawler.core.logger import file_logging_enabled, write_passthrough
-from social_crawler.runtime.task_queue import is_platform_draining, stopped_at
+from social_crawler.runtime.task_state import is_platform_draining, stopped_at
 
 
 async def run_subprocess(

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import copy
-import json
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +22,10 @@ from social_crawler.constants.facebook import (
 )
 from social_crawler.core.fingerprint import upgrade_user_agent
 from social_crawler.core.logger import get_logger
+from social_crawler.spiders.common.session_state import (
+    build_storage_state_from_cookies as build_storage_state_from_cookies_for,
+)
+from social_crawler.spiders.common.session_state import parse_cookie_header
 from social_crawler.spiders.facebook.auth.accounts import account_key as normalize_account_key
 
 logger = get_logger(__name__)
@@ -60,98 +63,26 @@ def extract_user_agent(cookies: dict[str, str], *, upgrade: bool = True) -> str 
     return upgraded
 
 
-def load_exported_cookies(raw: str) -> dict[str, str] | list[dict] | str:
-    """Nhận bất cứ thứ gì người dùng thực sự dán từ trình duyệt thật: JSON ({name: value} hoặc
-    danh sách cookie Playwright) *hoặc* một header Cookie thô (`c_user=...; xs=...`). Người
-    vận hành dashboard chép từ tab Network của DevTools thường hơn là xuất file .json;
-    bootstrap.py trước đây json.loads file vô điều kiện và crash với JSONDecodeError ở ký tự 0
-    với các chuỗi header đó.
-
-    Args:
-        raw: Giá trị thô từ nguồn dữ liệu.
-    """
-    text = (raw or "").strip().lstrip("\ufeff")
-    if not text:
-        raise RuntimeError("Cookie import was empty.")
-    if text.lower().startswith("cookie:"):
-        text = text.split(":", 1)[1].strip()
-        if not text:
-            raise RuntimeError("Cookie import was empty.")
-    try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
-        return text
-    if isinstance(parsed, str):
-        inner = parsed.strip()
-        if not inner:
-            raise RuntimeError("Cookie import was empty.")
-        try:
-            return json.loads(inner)
-        except json.JSONDecodeError:
-            return inner
-    return parsed
-
-
-def parse_cookie_header(raw: str) -> dict[str, str]:
-    """Parse một chuỗi header `Cookie:` thô (thứ dễ chép nhất từ DevTools của trình duyệt ->
-    tab Network -> chuột phải vào một request facebook.com -> Copy -> Copy as cURL / Copy
-    request headers), ví dụ
-    "c_user=123; xs=abc; datr=xyz" -> {"c_user": "123", "xs": "abc", "datr": "xyz"}.
-
-    Args:
-        raw: Giá trị thô từ nguồn dữ liệu.
-    """
-    cookies = {}
-    for part in raw.split(";"):
-        part = part.strip()
-        if not part or "=" not in part:
-            continue
-        name, _, value = part.partition("=")
-        cookies[name.strip()] = value.strip()
-    return cookies
-
-
 def build_storage_state_from_cookies(cookies: dict[str, str] | list[dict] | str) -> dict:
-    """Dựng một dict storage_state Playwright từ cookie lấy được ngoài script này (một phiên
-    trình duyệt đã đăng nhập). Nhận:
-      - một chuỗi header `Cookie:` thô ("c_user=123; xs=abc; ...")
-      - một ánh xạ {name: value} đơn giản
-      - một danh sách đầy đủ các dict cookie kiểu Playwright (name/value/domain/
-        path/expires/httpOnly/secure/sameSite), ví dụ xuất từ một extension quản lý
-        cookie - dùng nguyên, không cần đoán gì."""
-    if isinstance(cookies, str):
-        cookies = parse_cookie_header(cookies)
+    """Dựng storage_state Playwright cho domain .facebook.com (logic chung ở spiders/common/session_state). Nhận header
+    `Cookie:` thô, ánh xạ {name: value} hoặc danh sách cookie đầy đủ kiểu Playwright / extension.
 
-    if isinstance(cookies, dict):
-        expires = time.time() + 365 * 24 * 3600
-        # Thuộc tính khớp Set-Cookie thật của facebook.com (đo 30/10/2026: datr/fr/sb đều HttpOnly; SameSite=None) -
-        # trước đó datr/sb không HttpOnly (JS trang đọc được qua document.cookie, trình duyệt thật thì không) và mọi cookie
-        # SameSite=Lax.
-        cookie_list = [
-            {
-                "name": name,
-                "value": value,
-                "domain": ".facebook.com",
-                "path": "/",
-                "expires": expires,
-                "httpOnly": name in _HTTP_ONLY_COOKIES,
-                "secure": True,
-                "sameSite": "None",
-            }
-            for name, value in cookies.items()
-            if name.lower() != USER_AGENT_COOKIE_KEY
-        ]
-    else:
-        cookie_list = [normalize_cookie(c) for c in cookies if isinstance(c, dict) and c.get("name")]
-
-    names = {c["name"] for c in cookie_list}
+    Thuộc tính khớp Set-Cookie thật của facebook.com (đo 30/10/2026: datr/fr/sb đều HttpOnly; SameSite=None)."""
+    state = build_storage_state_from_cookies_for(
+        cookies,
+        domain=".facebook.com",
+        http_only=_HTTP_ONLY_COOKIES,
+        same_site="None",
+        skip_names=frozenset({USER_AGENT_COOKIE_KEY}),
+    )
+    names = {c["name"] for c in state["cookies"]}
     if "c_user" in names and "datr" not in names:
         # datr là mã thiết bị: thiếu nó Facebook coi phiên như mở trên một thiết bị mới hoàn toàn.
         logger.warning("cookie_import_missing_datr", names=sorted(names))
-    return {"cookies": cookie_list, "origins": []}
+    return state
 
 
-_HTTP_ONLY_COOKIES = {"xs", "c_user", "fr", "datr", "sb"}
+_HTTP_ONLY_COOKIES = frozenset({"xs", "c_user", "fr", "datr", "sb"})
 RECIPE_TTL = 7 * 86400
 # Mốc (epoch giây) người vận hành đưa cookie này vào phiên: updated_at của dòng DB nếu dựng từ DB, hoặc giờ nhập nếu import tay /
 # đăng nhập mới. Nằm trong storage_state; xoay cookie (merge_http_state, save_browser_state) giữ nguyên trường này.
@@ -243,35 +174,6 @@ def save_browser_state(cache, account: str, state: dict) -> None:
             logger.warning("session_state_identity_mismatch", account=account, source="browser", key=key)
             continue
         cache.set(key, {**recipe, "cookies": cookies}, ttl_seconds=RECIPE_TTL)
-
-
-# Extension xuất cookie (EditThisCookie, Cookie-Editor - định dạng chrome.cookies) dùng tên giá trị sameSite riêng.
-_SAME_SITE = {"no_restriction": "None", "none": "None", "lax": "Lax", "strict": "Strict", "unspecified": "Lax"}
-
-
-def normalize_cookie(
-    cookie: dict,
-    default_domain: str = ".facebook.com",
-    http_only: set[str] | frozenset[str] = frozenset(_HTTP_ONLY_COOKIES),
-) -> dict:
-    """Một cookie kiểu Playwright hoặc kiểu extension trình duyệt -> đúng các trường Playwright nhận. Trước 30/10/2026
-    danh sách được dùng nguyên: cookie xuất từ extension (sameSite "no_restriction", expirationDate, hostOnly, storeId...)
-    làm new_context() lỗi "expected one of (Strict|Lax|None)" - nhập cookie dạng JSON của người bán luôn hỏng."""
-    same_site = str(cookie.get("sameSite") or "").strip()
-    if cookie.get("session"):
-        expires = -1
-    else:
-        expires = cookie.get("expires", cookie.get("expirationDate", time.time() + 365 * 24 * 3600))
-    return {
-        "name": str(cookie["name"]),
-        "value": str(cookie.get("value") or ""),
-        "domain": cookie.get("domain") or default_domain,
-        "path": cookie.get("path") or "/",
-        "expires": float(expires) if expires is not None else -1,
-        "httpOnly": bool(cookie.get("httpOnly", cookie["name"] in http_only)),
-        "secure": bool(cookie.get("secure", True)),
-        "sameSite": _SAME_SITE.get(same_site.lower(), same_site if same_site in ("Strict", "Lax", "None") else "None"),
-    }
 
 
 def import_cookies(cookies: dict[str, str] | list[dict] | str, account: str | None = None) -> None:

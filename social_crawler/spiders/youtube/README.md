@@ -8,7 +8,7 @@ topic, thông tin kênh) đã xoá 17/11/2026 - lấy lại từ lịch sử git
 
 | File | Việc nó làm |
 |---|---|
-| `_compat.py` | Logger, lỗi `YouTubeStructureChangedError` và proxy mặc định (thay cho phần của data-miner). |
+| `_compat.py` | Lỗi `YouTubeStructureChangedError` (thay cho phần của data-miner). |
 | `client.py` | Khoá API InnerTube, context, httpx client, resolve handle -> channel id. |
 | `config.py` | Hằng số InnerTube và cấu hình HTTP. |
 | `headers.py` | Header gửi YouTube. |

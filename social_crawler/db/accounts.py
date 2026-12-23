@@ -4,16 +4,51 @@ acquire/release phía trên)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from social_crawler.clients.ai import diagnose_account_failure
 from social_crawler.core.logger import get_logger
-from social_crawler.db import account_events, d1_pool
+from social_crawler.db import account_events, d1
+from social_crawler.db.d1 import D1Error
 
 logger = get_logger(__name__)
 
 
 Account = dict[str, str]
+
+_ACCOUNT_FIELDS = "account_id, password, totp_secret, cookie, token, email, email_password, session_host"
+# TODO: bỏ fallback này khi migration cột platform_accounts.session_host (13/12/2026) đã chạy trên mọi môi trường D1 (cinemark-api tạo schema).
+# Cột session_host (khoá phiên theo máy) có thể chưa được migrate: khi D1 báo thiếu cột thì bỏ nó khỏi câu SQL và coi như không có khoá
+# (chạy như trước), log một lần.
+_SESSION_HOST_COLUMN = "session_host"
+_session_host_available = True
+# strftime cho cooldown tính trong SQL: cùng độ rộng với d1.iso (SS.mmm + 000 = microsecond).
+_SQL_NOW_PLUS = "strftime('%Y-%m-%dT%H:%M:%f000+00:00', 'now', '+' || {minutes} || ' minutes')"
+_COOLDOWN_MAX_EXPONENT = 20
+# Tài khoản không có pool thì KHÔNG được chọn để chạy (crawl / đăng nhập / nuôi / bootstrap).
+_IN_POOL = "pool_id IS NOT NULL"
+_KEY_MATCH = "(lower(coalesce(email, '')) = lower(?) OR lower(account_id) = lower(?))"
+
+
+def _query_accounts(sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    """d1.query cho các câu có _ACCOUNT_FIELDS: thiếu cột session_host (chưa migrate) thì bỏ cột đó và chạy lại, log một lần.
+
+    Args:
+        sql: Câu lệnh SQL cần thực thi.
+        params: Các tham số kèm theo.
+    """
+    global _session_host_available
+    if not _session_host_available:
+        return d1.query(sql.replace(", " + _SESSION_HOST_COLUMN, ""), params)
+    try:
+        return d1.query(sql, params)
+    except D1Error as exc:
+        if "no such column" not in str(exc) or _SESSION_HOST_COLUMN not in str(exc):
+            raise
+        _session_host_available = False
+        logger.warning("db_session_host_column_missing", error=exc)
+        return d1.query(sql.replace(", " + _SESSION_HOST_COLUMN, ""), params)
 
 
 def nurture_only_accounts(platform: str) -> dict[str, str | None]:
@@ -22,7 +57,15 @@ def nurture_only_accounts(platform: str) -> dict[str, str | None]:
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    return d1_pool.nurture_only_accounts(platform)
+    try:
+        rows = d1.query(
+            "SELECT account_id, email FROM platform_accounts WHERE platform = ? AND enabled = 1 AND nurture_only = 1",
+            [platform],
+        )
+    except D1Error as exc:
+        logger.error("db_nurture_only_accounts_failed", platform=platform, error=exc)
+        return {}
+    return {row["account_id"]: row["email"] for row in rows}
 
 
 def account_dict(row: dict[str, Any]) -> Account:
@@ -60,10 +103,20 @@ def get_accounts(platform: str) -> list[Account]:
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    return d1_pool.get_accounts(platform)
+    try:
+        rows = _query_accounts(
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
+            "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
+            "AND (cooldown_until IS NULL OR cooldown_until <= ?) ORDER BY last_used_at ASC, id ASC",
+            [platform, d1.iso()],
+        )
+    except D1Error as exc:
+        logger.error("db_get_accounts_failed", platform=platform, error=exc)
+        return []
+    return [account_dict(row) for row in rows]
 
 
-def is_account_usable(platform: str, account_key: str, *, allow_default: bool = False) -> bool:
+def is_account_usable(platform: str, key: str, *, allow_default: bool = False) -> bool:
     """False khi dòng của tài khoản này đang bị tắt hoặc gắn 'checkpoint' - để con trỏ "tài khoản đang active" trong
     Redis không tiếp tục được dùng sau khi tài khoản đã bị tắt (2026-10-07: Threads dùng lại malanalaxx sau checkpoint
     14 lần liên tiếp vì token cache của nó vẫn còn). Slot "default" (không có dòng) chỉ
@@ -73,7 +126,25 @@ def is_account_usable(platform: str, account_key: str, *, allow_default: bool = 
     Returns:
         `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
     """
-    return d1_pool.is_account_usable(platform, (account_key or "").strip().lower(), allow_default=allow_default)
+    key = (key or "").strip().lower()
+    try:
+        rows = d1.query(
+            "SELECT enabled, status, nurture_only, pool_id FROM platform_accounts WHERE platform = ? "
+            "AND (lower(account_id) = ? OR lower(email) = ?) LIMIT 1",
+            [platform, key, key],
+        )
+    except D1Error as exc:
+        logger.error("db_is_account_usable_failed", platform=platform, account=key, error=exc)
+        return False
+    if not rows:
+        return allow_default and key == "default"
+    row = rows[0]
+    if row["pool_id"] is None:
+        logger.warning("account_has_no_pool", platform=platform, account=key, action="not_usable")
+        return False
+    return (
+        bool(row["enabled"]) and row["status"] != "checkpoint" and (platform == "facebook" or not row["nurture_only"])
+    )
 
 
 def list_enabled_accounts(platform: str, *, include_cooldown: bool = False) -> list[Account]:
@@ -81,7 +152,17 @@ def list_enabled_accounts(platform: str, *, include_cooldown: bool = False) -> l
     Trước 24/10/2026 hàm này lấy cả tài khoản đang cooldown ("một phiên lướt nhẹ"): tài khoản vừa bật lại với 1 giờ
     nghỉ bị nuôi ngay lúc lượt 22:00 và dính checkpoint - giờ nghỉ phải là nghỉ thật. include_cooldown=True: lấy cả
     tài khoản đang cooldown (TikTok dùng làm dự phòng khi không còn tài khoản nào sẵn sàng)."""
-    return d1_pool.list_enabled_accounts(platform, include_cooldown=include_cooldown)
+    try:
+        rows = _query_accounts(
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
+            "AND status != 'checkpoint' AND (? OR cooldown_until IS NULL OR cooldown_until <= ?) "
+            "ORDER BY last_used_at ASC, id ASC",
+            [platform, int(include_cooldown), d1.iso()],
+        )
+    except D1Error as exc:
+        logger.error("db_list_enabled_accounts_failed", platform=platform, error=exc)
+        return []
+    return [account_dict(row) for row in rows]
 
 
 def get_accounts_by_check_status(platform: str, status: str) -> list[Account]:
@@ -95,12 +176,35 @@ def get_accounts_by_check_status(platform: str, status: str) -> list[Account]:
         platform: Nền tảng có dữ liệu cần xử lý.
         status: Trạng thái cần xử lý.
     """
-    return d1_pool.get_accounts_by_check_status(platform, status)
+    guard = (
+        " AND (updated_at IS NULL OR last_checked_at IS NULL OR last_checked_at >= updated_at)"
+        if status == "dead"
+        else ""
+    )
+    try:
+        rows = _query_accounts(
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} AND last_check_status = ?"
+            + guard
+            + " ORDER BY id ASC",
+            [platform, status],
+        )
+    except D1Error as exc:
+        logger.error("db_get_accounts_by_check_status_failed", platform=platform, status=status, error=exc)
+        return []
+    return [account_dict(row) for row in rows]
 
 
 def accounts_created_since(platform: str, since: str) -> dict[str, str | None]:
     """account_id -> email của tài khoản đang bật được thêm từ `since` (ISO) trở đi - xem services/warmup.py."""
-    return d1_pool.accounts_created_since(platform, since)
+    try:
+        rows = d1.query(
+            "SELECT account_id, email FROM platform_accounts WHERE platform = ? AND enabled = 1 AND created_at >= ?",
+            [platform, d1.iso(since)],
+        )
+    except D1Error as exc:
+        logger.error("db_accounts_created_since_failed", platform=platform, error=exc)
+        return {}
+    return {row["account_id"]: row["email"] for row in rows}
 
 
 def claim_account(platform: str, exclude: set[str] | frozenset[str] = frozenset()) -> Account | None:
@@ -111,7 +215,21 @@ def claim_account(platform: str, exclude: set[str] | frozenset[str] = frozenset(
 
     get_accounts() vẫn là một lần đọc thường (xoay vòng Threads/TikTok vẫn liệt kê pool); chỉ
     đường lấy tài khoản kiểu Facebook mới cần nhận dòng."""
-    return d1_pool.claim_account(platform, exclude)
+    try:
+        rows = _query_accounts(
+            "UPDATE platform_accounts SET last_used_at = ? WHERE id = ("
+            f"SELECT id FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} "
+            "AND (platform = 'facebook' OR nurture_only = 0) AND status != 'checkpoint' "
+            "AND (cooldown_until IS NULL OR cooldown_until <= ?) "
+            "AND account_id NOT IN (SELECT value FROM json_each(?)) "
+            "ORDER BY (last_check_status IS 'dead') ASC, last_used_at ASC, id ASC LIMIT 1) "
+            f"RETURNING {_ACCOUNT_FIELDS}",
+            [d1.iso(), platform, d1.iso(), json.dumps(sorted(exclude))],
+        )
+    except D1Error as exc:
+        logger.error("db_claim_account_failed", platform=platform, error=exc)
+        return None
+    return account_dict(rows[0]) if rows else None
 
 
 def count_enabled_accounts_without_pool(platform: str) -> int:
@@ -120,12 +238,25 @@ def count_enabled_accounts_without_pool(platform: str) -> int:
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    return d1_pool.count_enabled_accounts_without_pool(platform)
+    try:
+        rows = d1.query(
+            "SELECT count(*) AS n FROM platform_accounts WHERE platform = ? AND enabled = 1 AND pool_id IS NULL",
+            [platform],
+        )
+    except D1Error as exc:
+        logger.error("db_count_accounts_without_pool_failed", platform=platform, error=exc)
+        return 0
+    return int(rows[0]["n"]) if rows else 0
 
 
-def get_account_pool_id(platform: str, key: str) -> str | None:
+def get_account_pool_id(platform: str, needle: str) -> str | None:
     """pool_id của tài khoản theo khoá (email / account_id); None nếu không có pool hoặc không có dòng. Lỗi D1 lan ra."""
-    return d1_pool.get_account_pool_id(platform, (key or "").strip().lower())
+    needle = (needle or "").strip().lower()
+    rows = d1.query(
+        f"SELECT pool_id FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+        [platform, needle, needle],
+    )
+    return rows[0]["pool_id"] if rows else None
 
 
 def get_account_by_row_id(platform: str, row_id: int) -> Account | None:
@@ -141,7 +272,27 @@ def get_account_by_row_id(platform: str, row_id: int) -> Account | None:
     Returns:
         Kết quả xử lý hoặc `None` khi không tạo được kết quả.
     """
-    return d1_pool.get_account_by_row_id(platform, row_id)
+    try:
+        rows = _query_accounts(
+            f"SELECT {_ACCOUNT_FIELDS} FROM platform_accounts WHERE platform = ? AND id = ?", [platform, row_id]
+        )
+    except D1Error as exc:
+        logger.error("db_get_account_by_row_id_failed", platform=platform, row_id=row_id, error=exc)
+        return None
+    return account_dict(rows[0]) if rows else None
+
+
+def _sql_rest_account_until(platform: str, needle: str, until: Any) -> bool:
+    """Đặt mốc kết thúc thời gian nghỉ của tài khoản."""
+    try:
+        rows = d1.query(
+            f"UPDATE platform_accounts SET cooldown_until = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+            [d1.iso(until), platform, needle, needle],
+        )
+    except D1Error as exc:
+        logger.error("db_rest_account_failed", platform=platform, error=exc)
+        return False
+    return bool(rows)
 
 
 def rest_account_until(platform: str, key: str, until: Any) -> bool:
@@ -150,17 +301,46 @@ def rest_account_until(platform: str, key: str, until: Any) -> bool:
     needle = (key or "").strip()
     if not needle:
         return False
-    rested = d1_pool.rest_account_until(platform, needle, until)
+    rested = _sql_rest_account_until(platform, needle, until)
     if rested:
         account_events.record(platform, needle, "rested", until=str(until))
     return rested
 
 
-def session_setup_blocked(platform: str, key: str) -> bool:
+def session_setup_blocked(platform: str, needle: str) -> bool:
     """True khi không được dựng lại phiên từ cookie đã lưu: tài khoản đang nghỉ, hoặc phiên đã bị từ chối ("dead") mà chưa
     có cookie mới (cùng quy ước updated_at với get_accounts_by_check_status). DB lỗi cũng là True: thà không gửi còn hơn
     phát lại đúng cookie vừa bị từ chối."""
-    return d1_pool.session_setup_blocked(platform, (key or "").strip())
+    needle = (needle or "").strip()
+    try:
+        rows = d1.query(
+            f"SELECT 1 AS blocked FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} "
+            "AND (cooldown_until > ? OR (last_check_status = 'dead' "
+            "AND (updated_at IS NULL OR last_checked_at IS NULL OR last_checked_at >= updated_at))) LIMIT 1",
+            [platform, needle, needle, d1.iso()],
+        )
+    except D1Error as exc:
+        logger.error("db_session_setup_blocked_failed", platform=platform, error=exc)
+        return True
+    return bool(rows)
+
+
+def _sql_get_account_by_key(platform: str, needle: str) -> Account | None:
+    """Lấy khoá `account_by`.
+
+    Returns:
+        Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
+    """
+    try:
+        rows = _query_accounts(
+            # updated_at chỉ lấy ở đây (không đưa vào _ACCOUNT_FIELDS): chỉ so sánh phiên Redis với cookie DB mới cần nó.
+            f"SELECT {_ACCOUNT_FIELDS}, updated_at FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+            [platform, needle, needle],
+        )
+    except D1Error as exc:
+        logger.error("db_get_account_by_key_failed", platform=platform, error=exc)
+        return None
+    return account_dict(rows[0]) if rows else None
 
 
 def get_account_by_key(platform: str, key: str) -> Account | None:
@@ -172,7 +352,24 @@ def get_account_by_key(platform: str, key: str) -> Account | None:
         Kết quả xử lý hoặc `None` khi không tạo được kết quả.
     """
     needle = (key or "").strip()
-    return d1_pool.get_account_by_key(platform, needle) if needle else None
+    return _sql_get_account_by_key(platform, needle) if needle else None
+
+
+def _sql_get_account_pk(platform: str, needle: str) -> int | None:
+    """Lấy `account_pk`.
+
+    Returns:
+        Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
+    """
+    try:
+        rows = d1.query(
+            f"SELECT id FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+            [platform, needle, needle],
+        )
+    except D1Error as exc:
+        logger.error("db_get_account_pk_failed", platform=platform, error=exc)
+        return None
+    return int(rows[0]["id"]) if rows else None
 
 
 def get_account_pk(platform: str, key: str) -> int | None:
@@ -185,38 +382,124 @@ def get_account_pk(platform: str, key: str) -> int | None:
         Số nguyên xác định được hoặc `None` khi không tạo được kết quả.
     """
     needle = (key or "").strip()
-    return d1_pool.get_account_pk(platform, needle) if needle else None
+    return _sql_get_account_pk(platform, needle) if needle else None
 
 
 def session_host_available() -> bool:
     """False khi cột platform_accounts.session_host chưa có trên D1 (chưa áp migration): không có khoá phiên theo máy."""
-    return d1_pool.session_host_available()
+    return _session_host_available
 
 
-def get_session_host(platform: str, key: str) -> str | None:
+def get_session_host(platform: str, needle: str) -> str | None:
     """Máy đang sở hữu phiên của tài khoản (email hoặc account_id); None = chưa ai nhận. D1 lỗi thì raise D1Error."""
-    return d1_pool.get_session_host(platform, (key or "").strip())
+    needle = (needle or "").strip()
+    global _session_host_available
+    if not _session_host_available:
+        return None
+    try:
+        rows = d1.query(
+            f"SELECT session_host FROM platform_accounts WHERE platform = ? AND {_KEY_MATCH} ORDER BY id ASC LIMIT 1",
+            [platform, needle, needle],
+        )
+    except D1Error as exc:
+        if "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return None
+        raise
+    if not rows:
+        return None
+    value = rows[0].get("session_host")
+    if value is None:
+        return None
+    return str(value).strip() or None
 
 
-def claim_session_host(platform: str, key: str, host: str) -> bool:
+def claim_session_host(platform: str, needle: str, host: str) -> bool:
     """Nhận phiên cho `host` nếu chưa ai giữ (nguyên tử). D1 lỗi thì raise D1Error."""
-    return d1_pool.claim_session_host(platform, (key or "").strip(), host)
+    needle = (needle or "").strip()
+    global _session_host_available
+    if not _session_host_available:
+        return False
+    try:
+        rows = d1.query(
+            "UPDATE platform_accounts SET session_host = ? WHERE platform = ? AND "
+            f"{_KEY_MATCH} AND (session_host IS NULL OR session_host = '') RETURNING id",
+            [host, platform, needle, needle],
+        )
+    except D1Error as exc:
+        if "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return False
+        raise
+    return bool(rows)
 
 
-def set_session_host(platform: str, key: str, host: str | None) -> bool:
+def set_session_host(platform: str, needle: str, host: str | None) -> bool:
     """Đặt/xoá chủ sở hữu phiên bất kể đang là ai (chuyển phiên). D1 lỗi thì raise D1Error."""
-    return d1_pool.set_session_host(platform, (key or "").strip(), host)
+    needle = (needle or "").strip()
+    rows = d1.query(
+        f"UPDATE platform_accounts SET session_host = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+        [host, platform, needle, needle],
+    )
+    return bool(rows)
+
+
+def _sql_update_account_cookie(platform: str, row_id: int, cookie: str, owner_host: str | None = None) -> bool:
+    """Cập nhật `account_cookie`.
+
+    Có `owner_host` (chỉ Facebook dùng): chỉ ghi khi phiên thuộc máy này hoặc chưa ai nhận, để máy không phải chủ không ghi cookie
+    cũ đè lên cookie mới của máy chủ. Không khớp dòng nào thì log cảnh báo, không thử lại. Cột session_host chưa migrate thì bỏ
+    điều kiện chủ."""
+    global _session_host_available
+    sql = "UPDATE platform_accounts SET cookie = ? WHERE platform = ? AND id = ?"
+    params: list[Any] = [cookie, platform, row_id]
+    if owner_host and _session_host_available:
+        sql += " AND (session_host = ? OR session_host IS NULL OR session_host = '')"
+        params.append(owner_host)
+    try:
+        rows = d1.query(sql + " RETURNING id", params)
+    except D1Error as exc:
+        if owner_host and "no such column" in str(exc) and _SESSION_HOST_COLUMN in str(exc):
+            _session_host_available = False
+            logger.warning("db_session_host_column_missing", error=exc)
+            return update_account_cookie(platform, row_id, cookie)
+        logger.error("db_update_account_cookie_failed", platform=platform, row_id=row_id, error=exc)
+        return False
+    if not rows and owner_host and _session_host_available:
+        logger.warning("db_update_account_cookie_not_owner", platform=platform, row_id=row_id, host=owner_host)
+    return bool(rows)
 
 
 def update_account_cookie(platform: str, row_id: int, cookie: str, owner_host: str | None = None) -> bool:
     """Chỉ ghi đè cột cookie của một dòng - dùng khi import cookie TikTok trước khi bước bắt
     danh tính tiếp theo điền device_id/odin_id. `owner_host` (Facebook): chỉ ghi khi phiên không thuộc máy khác."""
-    updated = d1_pool.update_account_cookie(platform, row_id, cookie, owner_host)
+    updated = _sql_update_account_cookie(platform, row_id, cookie, owner_host)
     if updated:
         logger.info("account_cookie_updated", platform=platform, row_id=row_id)
     else:
         logger.warning("account_cookie_update_no_match", platform=platform, row_id=row_id)
     return updated
+
+
+def _sql_reactivate_account(platform: str, account_id: str) -> bool | None:
+    """True/False = có/không có dòng khớp; None = lỗi D1 (đã log).
+
+    Args:
+        platform: Nền tảng có dữ liệu cần xử lý.
+        account_id: Mã định danh tài khoản.
+    """
+    try:
+        rows = d1.query(
+            "UPDATE platform_accounts SET enabled = 1, status = 'active', consecutive_failures = 0, cooldown_until = NULL, "
+            f"last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+            [d1.iso(), platform, account_id, account_id],
+        )
+    except D1Error as exc:
+        logger.error("db_reactivate_account_failed", platform=platform, account_id=account_id, error=exc)
+        return None
+    return bool(rows)
 
 
 def reactivate_account(platform: str, account_id: str) -> None:
@@ -230,7 +513,7 @@ def reactivate_account(platform: str, account_id: str) -> None:
         platform: Nền tảng có dữ liệu cần xử lý.
         account_id: Mã định danh tài khoản.
     """
-    found = d1_pool.reactivate_account(platform, account_id)
+    found = _sql_reactivate_account(platform, account_id)
     if found is None:
         return
     if found:
@@ -253,9 +536,61 @@ def update_tiktok_identity(
     lookup_key: ghim do người đặt (email / pending-tiktok) để lần refresh --account tiếp
     theo vẫn tìm được dòng này sau khi account_id thành device_id.
     """
-    return d1_pool.update_tiktok_identity(
-        row_id, device_id=device_id, odin_id=odin_id, cookie=cookie, lookup_key=lookup_key
-    )
+    try:
+        if lookup_key:
+            d1.query(
+                "UPDATE platform_accounts SET account_id = ?, token = ?, cookie = ?, "
+                "email = CASE WHEN coalesce(email, '') = '' THEN ? ELSE email END WHERE platform = 'tiktok' AND id = ?",
+                [device_id, odin_id, cookie, lookup_key, row_id],
+            )
+        else:
+            d1.query(
+                "UPDATE platform_accounts SET account_id = ?, token = ?, cookie = ? WHERE platform = 'tiktok' AND id = ?",
+                [device_id, odin_id, cookie, row_id],
+            )
+    except D1Error as exc:
+        logger.error("db_update_tiktok_identity_failed", row_id=row_id, error=exc)
+        return False
+    return True
+
+
+def _sql_record_account_outcome(
+    platform: str, account_id: str, *, success: bool, hard_failure: bool, note: str | None
+) -> dict[str, Any] | None:
+    """Trả dòng {consecutive_failures, cooldown_until} của nhánh lỗi nhẹ (để chỗ gọi log), còn lại None. `note` là chẩn đoán đã tính
+    sẵn cho nhánh hard_failure. Lỗi D1 được log rồi nuốt như trước."""
+    try:
+        if success:
+            d1.query(
+                "UPDATE platform_accounts SET status = 'active', consecutive_failures = 0, cooldown_until = NULL, "
+                f"last_check_note = NULL, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH}",
+                [d1.iso(), platform, account_id, account_id],
+            )
+        elif hard_failure:
+            d1.query(
+                "UPDATE platform_accounts SET status = 'checkpoint', enabled = 0, consecutive_failures = consecutive_failures + 1, "
+                f"last_check_note = ?, last_checked_at = ? WHERE platform = ? AND {_KEY_MATCH}",
+                [note, d1.iso(), platform, account_id, account_id],
+            )
+        else:
+            minutes = f"MIN(5 * (1 << MIN(consecutive_failures + 1, {_COOLDOWN_MAX_EXPONENT})), 120)"
+            rows = d1.query(
+                "UPDATE platform_accounts SET consecutive_failures = consecutive_failures + 1, "
+                f"cooldown_until = {_SQL_NOW_PLUS.format(minutes=minutes)} "
+                f"WHERE platform = ? AND {_KEY_MATCH} RETURNING consecutive_failures, cooldown_until",
+                [platform, account_id, account_id],
+            )
+            return rows[0] if rows else None
+    except D1Error as exc:
+        logger.error(
+            "db_record_account_outcome_failed",
+            platform=platform,
+            account_id=account_id,
+            success=success,
+            hard_failure=hard_failure,
+            error=exc,
+        )
+    return None
 
 
 def record_account_outcome(
@@ -281,7 +616,7 @@ def record_account_outcome(
       giây sau.
     """
     note = diagnose_account_failure(reason) if (hard_failure and not success and reason) else None
-    row = d1_pool.record_account_outcome(platform, account_id, success=success, hard_failure=hard_failure, note=note)
+    row = _sql_record_account_outcome(platform, account_id, success=success, hard_failure=hard_failure, note=note)
     if hard_failure and not success:
         logger.error(
             "account_checkpointed",
@@ -299,6 +634,22 @@ def record_account_outcome(
         )
 
 
+def _sql_record_cookie_check(platform: str, account_id: str, *, status: str, note: str | None) -> bool:
+    """Ghi nhận `cookie_check`."""
+    try:
+        d1.query(
+            "UPDATE platform_accounts SET last_checked_at = ?, last_check_status = ?, last_check_note = ? "
+            f"WHERE platform = ? AND {_KEY_MATCH}",
+            [d1.iso(), status, note, platform, account_id, account_id],
+        )
+    except D1Error as exc:
+        logger.error(
+            "db_record_cookie_check_failed", platform=platform, account_id=account_id, status=status, error=exc
+        )
+        return False
+    return True
+
+
 def record_cookie_check(platform: str, account_id: str, *, status: str, note: str | None = None) -> None:
     """Ghi kết quả quan sát phiên từ nuôi tài khoản hoặc crawl. Chỉ đụng tới
     last_checked_at/last_check_status/last_check_note (cùng các cột kiểm tra tay mà nút
@@ -308,8 +659,26 @@ def record_cookie_check(platform: str, account_id: str, *, status: str, note: st
     sẽ reset hoặc tăng sai một chuỗi lỗi thật mà lần kiểm tra này chưa hề chạm tới. Cố gắng
     hết mức như disable_account - một lần kiểm tra sức khoẻ không ghi được kết quả của mình
     không nên làm crash cả lô."""
-    if d1_pool.record_cookie_check(platform, account_id, status=status, note=note) and status == "dead":
+    if _sql_record_cookie_check(platform, account_id, status=status, note=note) and status == "dead":
         account_events.record(platform, account_id, "session_marked_dead", note=note)
+
+
+def _sql_disable_account(platform: str, account_id: str, reason: str, note: str | None) -> bool:
+    """Vô hiệu hoá tài khoản trong cơ sở dữ liệu cấu hình."""
+    try:
+        rows = d1.query(
+            "UPDATE platform_accounts SET enabled = 0, last_check_note = ?, last_checked_at = ? "
+            f"WHERE platform = ? AND {_KEY_MATCH} RETURNING id",
+            [note, d1.iso(), platform, account_id, account_id],
+        )
+    except D1Error as exc:
+        logger.error("db_disable_account_failed", platform=platform, account_id=account_id, reason=reason, error=exc)
+        return False
+    if not rows:
+        # Không có dòng nào khớp (email / account_id lạ): không được báo "đã tắt" khi chưa tắt gì.
+        logger.error("db_disable_account_no_match", platform=platform, account_id=account_id, reason=reason)
+        return False
+    return True
 
 
 def disable_account(platform: str, account_id: str, reason: str) -> bool:
@@ -326,7 +695,7 @@ def disable_account(platform: str, account_id: str, reason: str) -> bool:
     hard_failure của record_account_outcome: chẩn đoán thiếu/lỗi vẫn để việc tắt diễn ra,
     chỉ là không có ghi chú."""
     note = diagnose_account_failure(reason)
-    if not d1_pool.disable_account(platform, account_id, reason, note):
+    if not _sql_disable_account(platform, account_id, reason, note):
         return False
     logger.error("account_disabled", platform=platform, account_id=account_id, reason=reason, note=note)
     account_events.record(platform, account_id, "account_disabled", reason=reason[:300])
@@ -346,4 +715,12 @@ def has_enabled_accounts(platform: str) -> bool:
     Returns:
         `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
     """
-    return d1_pool.has_enabled_accounts(platform)
+    try:
+        rows = d1.query(
+            f"SELECT 1 AS found FROM platform_accounts WHERE platform = ? AND enabled = 1 AND {_IN_POOL} LIMIT 1",
+            [platform],
+        )
+    except D1Error as exc:
+        logger.error("db_has_enabled_accounts_failed", platform=platform, error=exc)
+        return False
+    return bool(rows)

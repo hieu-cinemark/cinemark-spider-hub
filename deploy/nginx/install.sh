@@ -1,7 +1,7 @@
 #!/bin/bash
 # Public front for the spider-hub dashboard, on the VPS itself (no Cloudflare): nginx on :8443 (self-signed TLS) serving the
 #   dashboard and /api (cinemark-api). The manual-login display (Xvfb, x11vnc, noVNC) was removed 04/11/2026. Run as root:
-#   bash /opt/spider-hub/deploy/login-display/install.sh
+#   bash /opt/spider-hub/deploy/nginx/install.sh
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 PUBLIC_IP="$(curl -s -4 https://api.ipify.org || hostname -I | awk '{print $1}')"

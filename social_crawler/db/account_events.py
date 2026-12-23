@@ -6,11 +6,12 @@ chạy. Không bao giờ truyền giá trị cookie/token/mật khẩu vào `det
 
 from __future__ import annotations
 
+import json
 import socket
 from typing import Any
 
 from social_crawler.core.logger import get_logger
-from social_crawler.db import d1, d1_pool
+from social_crawler.db import d1
 
 logger = get_logger(__name__)
 
@@ -20,6 +21,14 @@ logger = get_logger(__name__)
 HOST = socket.gethostname()
 
 
+def _sql_record_event(platform: str, key: str, event: str, details: dict[str, Any]) -> None:
+    """Ghi nhận sự kiện."""
+    d1.query(
+        "INSERT INTO account_events (at, platform, account_key, event, details) VALUES (?, ?, ?, ?, ?)",
+        [d1.iso(), platform, key, event, json.dumps(details, default=str, ensure_ascii=False)],
+    )
+
+
 def record(platform: str, account_key: str | None, event: str, **details: Any) -> None:
     """Ghi sự kiện vòng đời tài khoản vào kho cấu hình."""
     key = (account_key or "").strip().lower()
@@ -27,11 +36,16 @@ def record(platform: str, account_key: str | None, event: str, **details: Any) -
         return
     details.setdefault("host", HOST)
     try:
-        d1_pool.record_event(platform, key, event, details)
+        _sql_record_event(platform, key, event, details)
     except (d1.D1Error, TypeError) as exc:
         logger.warning("account_event_write_failed", event_name=event, error_type=type(exc).__name__)
 
 
 def timeline(platform: str, keys: list[str], *, limit: int = 200) -> list[dict[str, Any]]:
     """Cũ trước, mới sau. Một tài khoản có thể được ghi theo email hoặc account_id nên nhận nhiều key."""
-    return d1_pool.timeline(platform, keys, limit)
+    rows = d1.query(
+        "SELECT at, account_key, event, details FROM account_events "
+        "WHERE platform = ? AND account_key IN (SELECT value FROM json_each(?)) ORDER BY at DESC, id DESC LIMIT ?",
+        [platform, json.dumps([key.strip().lower() for key in keys if key]), limit],
+    )
+    return list(reversed([{**row, "details": d1.json_value(row["details"]) or {}} for row in rows]))

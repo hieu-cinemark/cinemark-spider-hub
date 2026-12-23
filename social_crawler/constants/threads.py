@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-
 # Đã xác nhận với lưu lượng thật bắt được: query kết quả tìm kiếm
 # (BarcelonaSearchResultsRefetchableQuery) POST tới /graphql/query, một endpoint mới hơn -
 # KHÔNG phải /api/graphql như BarcelonaPostPageStrongIdTargetQuery bắt được hồi đầu phát
@@ -46,14 +44,14 @@ SEEN_POSTS_TTL_SECONDS = 7 * 24 * 3600
 # Cùng kiểu thoát sớm như hashtag_search của TikTok: dừng một từ khoá khi có chừng này
 # trang liên tiếp không ra bài *mới* nào (tất cả đã thấy / còn trong TTL). 20 -> 25 (25/10/2026): Threads ổn định, 3/3
 # tài khoản sống, bài liên quan ~97% - cào sâu thêm một chút.
-MAX_CONSECUTIVE_EMPTY_NEW_PAGES = int(os.getenv("THREADS_EMPTY_NEW_PAGES", "25"))
+# threads_empty_new_pages trong proxy_settings (mặc định 25), đọc lúc spider chạy: db/knobs.py.
 # Trang toàn bài ĐÃ THẤY nhưng đúng chủ đề (2026-10-16): kết quả tìm kiếm xếp theo độ liên quan nên phần đầu lần nào cũng
 # là cùng các bài cũ - tính chúng như trang trống khiến lượt cào thứ 2/3 trong ngày dừng trước khi tới phần sâu chưa lấy.
 # Trang như vậy chỉ bị dừng sau chừng này trang liên tiếp; trang không có bài đúng chủ đề nào vẫn theo mốc ở trên.
-MAX_CONSECUTIVE_SEEN_ONLY_PAGES = int(os.getenv("THREADS_SEEN_ONLY_PAGES", "80"))
+# threads_seen_only_pages trong proxy_settings (mặc định 80), đọc lúc spider chạy: db/knobs.py.
 # Số trang tối đa mỗi từ khoá khi request không đặt max_pages (scheduler của cinemark-api chỉ đặt cho từ khoá kém).
 # 100 -> 130 (25/10/2026), cùng lý do với MAX_CONSECUTIVE_EMPTY_NEW_PAGES.
-DEFAULT_MAX_PAGES = int(os.getenv("THREADS_MAX_PAGES", "130"))
+# threads_max_pages trong proxy_settings (mặc định 130), đọc lúc spider chạy: db/knobs.py.
 
 # Cache token
 CACHE_MAX_AGE_SECONDS = 6 * 3600
@@ -70,11 +68,8 @@ RETRY_BACKOFF_JITTER_SECONDS = 1.0
 # 1.5-2.5s -> 4-9s + "dừng đọc" (27/10/2026): ~60 request trong 2-3 phút rồi đứng chờ hết giờ (trần theo giờ) là một
 # tràng request dồn dập từ một tài khoản - giờ rải ra trong giờ. Xem LONG_PAUSE_* của constants/facebook.py.
 # 28/10/2026: nới lại một chút (2.5-5s, 5% nghỉ thêm 10-30s); nghỉ giữa các job giữ nguyên.
-MIN_REQUEST_INTERVAL_SECONDS = float(os.getenv("THREADS_MIN_REQUEST_INTERVAL", "2.5"))
-REQUEST_INTERVAL_JITTER_SECONDS = float(os.getenv("THREADS_REQUEST_JITTER", "2.5"))
-LONG_PAUSE_CHANCE = float(os.getenv("THREADS_LONG_PAUSE_CHANCE", "0.05"))
-LONG_PAUSE_MIN_SECONDS = float(os.getenv("THREADS_LONG_PAUSE_MIN", "10"))
-LONG_PAUSE_MAX_SECONDS = float(os.getenv("THREADS_LONG_PAUSE_MAX", "30"))
+# Giá trị hiện hành đọc từ proxy_settings (db/knobs.py: threads_request_interval_seconds, threads_request_jitter_seconds,
+# threads_long_pause_chance/min/max_seconds), nạp lúc ThreadsGraphQLClient khởi tạo; mặc định nằm ở bảng KNOBS.
 # Cùng lý do bóp nhịp thích ứng như THROTTLE_REDIS_KEY_TMPL/ADAPTIVE_INTERVAL_MAX_SECONDS
 # trong constants/facebook.py.
 THROTTLE_REDIS_KEY_TMPL = "threads:adaptive_interval:{account}"

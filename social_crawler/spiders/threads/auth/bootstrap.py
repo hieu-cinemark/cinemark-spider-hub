@@ -42,6 +42,7 @@ from social_crawler.constants.threads import (
 from social_crawler.core.logger import bind_run_id, get_logger
 from social_crawler.db.accounts import get_account_by_key, reactivate_account
 from social_crawler.runtime import account_lease, pool
+from social_crawler.spiders.common.session_state import AuthContextSpec, get_authenticated_context, parse_cookie_header
 from social_crawler.spiders.facebook.auth.browser_interaction import BASE_DIR, launch_chromium, new_context
 from social_crawler.spiders.facebook.auth.request_capture import name_requests
 from social_crawler.spiders.threads.auth.accounts import account_key as normalize_account_key
@@ -51,7 +52,6 @@ from social_crawler.spiders.threads.auth.cookies import (
     build_storage_state_from_cookies,
     extract_user_agent,
     import_cookies,
-    parse_cookie_header,
 )
 from social_crawler.spiders.threads.auth.request_capture import (
     capture_graphql_requests,
@@ -102,20 +102,6 @@ _BOOTSTRAP_TYPES = {
 }
 
 
-def _is_valid_storage_state(state: Any) -> bool:
-    """Cùng lý do như facebook.auth.bootstrap._is_valid_storage_state - một cache hỏng/thiếu nên
-    kích hoạt đăng nhập mới thay vì một lần crash không chẩn đoán được sâu bên trong
-    Playwright.
-
-    Returns:
-        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
-    """
-    if not isinstance(state, dict) or not isinstance(state.get("cookies"), list):
-        return False
-    cookie_names = {c.get("name") for c in state["cookies"] if isinstance(c, dict)}
-    return all(name in cookie_names for name in REQUIRED_LOGIN_COOKIES)
-
-
 def _get_authenticated_context(
     pw: Playwright,
     redis_cache: RedisCache,
@@ -123,149 +109,31 @@ def _get_authenticated_context(
     force_manual: bool = False,
     prefer_account: str | None = None,
 ):
-    """Logic đăng nhập/dùng lại session dùng chung - giống
-    facebook.auth.bootstrap._get_authenticated_context từng trường một, chỉ là lấy từ bảng
-    platform_accounts (platform='threads') / các hằng của threads.com."""
-    if prefer_account:
-        account = get_account_by_key("threads", prefer_account)
-        if account is None:
-            raise RuntimeError(f"No threads account matching {prefer_account!r}")
-        account_key = normalize_account_key(account["id"])
-        # Tài khoản chỉ định đích danh (đăng nhập tay / khôi phục) cũng phải thuộc một pool.
-        pool.require_account_pool("threads", account_key)
-    else:
-        account = next_account(redis_cache)
-        if account is not None:
-            account_key = normalize_account_key(account["id"])
-        elif force_manual:
-            # Chỉ đăng nhập tay (--manual) mới được dùng slot "default" không có dòng tài khoản; ngoài ra không chạy tài khoản
-            # nào không có pool và không có giữ chỗ proxy.
-            account_key = DEFAULT_ACCOUNT_KEY
-        else:
-            pool.raise_no_account_available("threads")
-
-    # Giữ tới hết tiến trình; job khác / đăng nhập tay cùng tài khoản phải chờ (runtime/account_lease.py).
-    if account is not None:
-        account_lease.acquire("threads", account_key, "bootstrap", redis_cache)
-
-    state_key = STATE_REDIS_KEY_TMPL.format(account=account_key)
-    stored_state = redis_cache.get(state_key)
-    if stored_state is not None and not _is_valid_storage_state(stored_state):
-        logger.warning("discarding_invalid_stored_state", account=account_key, key=state_key)
-        stored_state = None
-
-    account_cookies = parse_cookie_header(account["cookie"]) if account and account.get("cookie") else None
-    account_user_agent = extract_user_agent(account_cookies) if account_cookies else None
-    context_kwargs = {"user_agent": account_user_agent} if account_user_agent else {}
-
-    if stored_state is None and account_cookies and not force_manual:
-        stored_state = build_storage_state_from_cookies(account_cookies)
-        cookie_names = {c["name"] for c in stored_state["cookies"]}
-        missing = [name for name in REQUIRED_LOGIN_COOKIES if name not in cookie_names]
-        if missing:
-            failure_reason = (
-                f"Account {account_key!r} has a 'cookie' value but it's missing required cookie(s) "
-                f"{missing} - a valid logged-in session needs at least {REQUIRED_LOGIN_COOKIES}."
-            )
-            if account is not None:
-                # Cột cookie sai định dạng không bao giờ tự lành - tắt nó thay vì để nó ở trạng thái đã
-                # nhận mà chưa trả: không có cái này, dòng đó cứ bị next_account() giao ra ở mỗi vòng xoay
-                # (last_used_at đã được ghi lúc nhận) rồi lại raise ở đây, âm thầm chiếm một slot LRU thay
-                # vì được gắn cờ để người sửa.
-                pool.release_account("threads", account["id"], success=False, hard_failure=True, reason=failure_reason)
-                logger.error(
-                    "account_disabled_bad_cookie",
-                    telegram=True,
-                    platform="threads",
-                    account=account_key,
-                )
-            raise RuntimeError(failure_reason)
-        redis_cache.set(state_key, stored_state)
-        logger.info(
-            "imported_cookie_from_account",
-            account=account_key,
-            cookie_count=len(cookie_names),
-            matched_user_agent=account_user_agent is not None,
-        )
-
-    need_login = stored_state is None
-    # Phiên mới chỉ đến từ cookie của trình duyệt thật hoặc --manual - xem facebook.auth.bootstrap.
-    if need_login and account is not None and not force_manual:
-        logger.error("session_missing_import_cookie", telegram=True, platform="threads", account=account_key)
-        raise RuntimeError(f"Account {account_key!r} has no session; import cookies from a real browser.")
-    # Có tài khoản thật thì luôn bắt buộc proxy đã ghim - xem facebook.auth.bootstrap.
-    proxy_cfg = pool.acquire_proxy_for_account(
-        "threads", account_key if account else None, required=account is not None or not need_login
+    """Dựng trình duyệt đã đăng nhập cho Threads (logic chung ở spiders/common/session_state.get_authenticated_context). Tên hàm /
+    module được tra lúc gọi để test thay được chúng ở module này."""
+    spec = AuthContextSpec(
+        platform="threads",
+        default_account_key=DEFAULT_ACCOUNT_KEY,
+        state_key_tmpl=STATE_REDIS_KEY_TMPL,
+        active_account_key=ACTIVE_ACCOUNT_REDIS_KEY,
+        required_cookies=REQUIRED_LOGIN_COOKIES,
+        login_url="https://www.threads.com/login/",
+        login_cookie="ds_user_id",
+        base_dir=BASE_DIR,
+        account_key_of=lambda account: normalize_account_key(account["id"]),
+        next_account=lambda cache: next_account(cache),
+        get_account_by_key=get_account_by_key,
+        account_lease=account_lease,
+        launch_chromium=launch_chromium,
+        new_context=new_context,
+        parse_cookie_header=parse_cookie_header,
+        extract_user_agent=extract_user_agent,
+        build_storage_state=build_storage_state_from_cookies,
+        save_login_state=lambda cache, account_key, context: cache.set(
+            STATE_REDIS_KEY_TMPL.format(account=account_key), context.storage_state()
+        ),
     )
-    proxy = None
-    if proxy_cfg:  # luôn qua proxy đã ghim (24/10/2026, như facebook.auth.bootstrap)
-        proxy = {
-            "server": f"http://{proxy_cfg['url']}",
-            "username": proxy_cfg["username"],
-            "password": proxy_cfg["password"],
-        }
-
-    if account is not None and proxy:
-        pool.check_login_egress("threads", account_key, proxy, redis_cache)
-
-    browser_headless = headless if headless is not None else not need_login
-    logger.info(
-        "launching_browser",
-        account=account_key,
-        headless=browser_headless,
-        need_login=need_login,
-        proxy=proxy["server"] if proxy else None,
-    )
-    browser = launch_chromium(pw, headless=browser_headless, proxy=proxy)
-
-    try:
-        if need_login:
-            context = new_context(browser, account_key=account_key, **context_kwargs)
-            page = context.new_page()
-            page.goto("https://www.threads.com/login/")
-            logger.info(
-                "manual_login_required",
-                account=account_key,
-                hint="press Enter here once you're done logging in",
-            )
-            input()
-
-            if not any(c["name"] == "ds_user_id" for c in context.cookies()):
-                debug_path = BASE_DIR / "debug_login_failed.png"
-                page.screenshot(path=str(debug_path))
-                # Cùng lý do như phép kiểm tra của facebook.auth.bootstrap. account có thể là None (không có dòng
-                # platform_accounts) - khi đó không có gì để tắt.
-                failure_reason = "no ds_user_id cookie after login attempt"
-                if account is not None:
-                    pool.release_account(
-                        "threads", account["id"], success=False, hard_failure=True, reason=failure_reason
-                    )
-                    logger.error(
-                        "account_disabled_checkpoint_suspected",
-                        telegram=True,
-                        platform="threads",
-                        account=account_key,
-                        debug_screenshot=str(debug_path),
-                    )
-                raise RuntimeError(
-                    f"Login for account {account_key!r} did not succeed - no ds_user_id cookie present "
-                    f"afterwards (wrong password, or Instagram may have shown a checkpoint/2FA prompt "
-                    f"instead of logging straight in). Saved a screenshot to {debug_path} for inspection. "
-                    f"Re-run with --show-browser to watch it live."
-                )
-
-            if account is not None:
-                pool.release_account("threads", account["id"], success=True)
-            redis_cache.set(state_key, context.storage_state())
-        else:
-            context = new_context(browser, account_key=account_key, storage_state=stored_state, **context_kwargs)
-            page = context.new_page()
-
-        redis_cache.set(ACTIVE_ACCOUNT_REDIS_KEY, account_key)
-        return browser, context, page, account_key
-    except Exception:
-        browser.close()
-        raise
+    return get_authenticated_context(spec, pw, redis_cache, headless, force_manual, prefer_account)
 
 
 def bootstrap(
@@ -389,7 +257,7 @@ if __name__ == "__main__":
         bind_run_id(args.run_id)
 
     if args.cookies_file:
-        from social_crawler.spiders.facebook.auth.cookies import load_exported_cookies
+        from social_crawler.spiders.common.session_state import load_exported_cookies
 
         import_cookies(
             load_exported_cookies(Path(args.cookies_file).read_text(encoding="utf-8")),

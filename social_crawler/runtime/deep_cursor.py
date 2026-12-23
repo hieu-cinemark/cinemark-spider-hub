@@ -2,10 +2,10 @@
 
 Trước đây bài cũ chỉ đến từ lượt quét 60 ngày mỗi 7 ngày: lần nào cũng lật lại đúng 60 ngày gần nhất (phần lớn đã thấy,
 vẫn tốn request) và không bao giờ lùi xa hơn. Giờ mỗi từ khoá có một con trỏ trong Redis: đã đào tới ngày nào. Mỗi job
-"deep" đào tiếp WINDOWS_PER_JOB khoảng WINDOW_DAYS ngày lùi về trước rồi lưu con trỏ - không quét lại khoảng đã quét.
+"deep" đào tiếp facebook_deep_windows_per_job khoảng facebook_deep_window_days ngày lùi về trước rồi lưu con trỏ - không quét lại khoảng đã quét.
 
-- Mốc sàn: ngày công chiếu trừ FLOOR_DAYS (không có ngày chiếu: hôm nay trừ FLOOR_DAYS). Chạm sàn -> từ khoá "đào xong".
-- EMPTY_WINDOWS_DONE khoảng liền nhau không có bài nào khớp từ khoá (kể cả bài đã thấy) -> "đào xong" sớm: phía trước
+- Mốc sàn: ngày công chiếu trừ facebook_deep_floor_days (không có ngày chiếu: hôm nay trừ chừng đó). Chạm sàn -> từ khoá "đào xong".
+- facebook_deep_empty_windows_done khoảng liền nhau không có bài nào khớp từ khoá (kể cả bài đã thấy) -> "đào xong" sớm: phía trước
   đó từ khoá chưa tồn tại.
 - RESWEEP_DAYS ngày gần nhất được quét lại mỗi RESWEEP_EVERY_DAYS ngày (Facebook index bài muộn; lượt bài mới chỉ lấy
   1-2 trang đầu) - kể cả từ khoá đã đào xong. Lượt quét lại kèm tab Video.
@@ -17,7 +17,6 @@ chọn từ khoá còn việc - đổi format ở đây thì sửa cả bên đ�
 
 from __future__ import annotations
 
-import os
 import zlib
 from datetime import date, timedelta
 from typing import Any
@@ -25,13 +24,12 @@ from typing import Any
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core.logger import get_logger
 from social_crawler.core.vn_time import vn_today
+from social_crawler.db.knobs import knob
 
 logger = get_logger(__name__)
 
-WINDOW_DAYS = int(os.getenv("FACEBOOK_DEEP_WINDOW_DAYS", "7"))
-WINDOWS_PER_JOB = int(os.getenv("FACEBOOK_DEEP_WINDOWS_PER_JOB", "2"))
-FLOOR_DAYS = int(os.getenv("FACEBOOK_DEEP_FLOOR_DAYS", "365"))
-EMPTY_WINDOWS_DONE = int(os.getenv("FACEBOOK_DEEP_EMPTY_WINDOWS_DONE", "4"))
+# Các mốc đào (facebook_deep_window_days, facebook_deep_windows_per_job, facebook_deep_floor_days,
+# facebook_deep_empty_windows_done) đọc từ knob (dashboard), không còn hằng env.
 RESWEEP_DAYS = 14
 RESWEEP_EVERY_DAYS = 7
 _KEY = "fb_deep:{keyword_id}"
@@ -53,7 +51,7 @@ def floor_for(released_at: str | None, today: date) -> date:
         anchor = date.fromisoformat(str(released_at or "")[:10])
     except ValueError:
         anchor = today
-    return min(anchor, today) - timedelta(days=FLOOR_DAYS)
+    return min(anchor, today) - timedelta(days=knob("facebook_deep_floor_days"))
 
 
 def resweep_due(state: dict[str, Any], keyword_id: str, today: date) -> bool:
@@ -83,7 +81,9 @@ def next_job(
     if end < floor:
         _save(cache, keyword_id, {**state, "done": True, "floor": floor.isoformat()})
         return None
-    start = max(floor, end - timedelta(days=WINDOW_DAYS * WINDOWS_PER_JOB - 1))
+    start = max(
+        floor, end - timedelta(days=knob("facebook_deep_window_days") * knob("facebook_deep_windows_per_job") - 1)
+    )
     return {"kind": "backfill", "start": start, "end": end}
 
 
@@ -99,7 +99,7 @@ def window_done(
     if oldest is None or start < oldest:
         state["oldest"] = start.isoformat()
     state["empty"] = 0 if matched else int(state.get("empty") or 0) + 1
-    state["done"] = start <= floor or state["empty"] >= EMPTY_WINDOWS_DONE
+    state["done"] = start <= floor or state["empty"] >= knob("facebook_deep_empty_windows_done")
     state["floor"] = floor.isoformat()
     _save(cache, keyword_id, state)
     if state["done"]:

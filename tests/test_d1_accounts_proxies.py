@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from social_crawler.db import account_events, accounts, d1, d1_pool, proxies
+from social_crawler.db import account_events, accounts, d1, proxies
 
 SCHEMA = """
 CREATE TABLE platform_accounts (
@@ -290,12 +290,12 @@ def test_proxies_without_meta_accounts_skip_shared_endpoints(db):
 def test_lease_candidates_and_public_proxy(db, monkeypatch):
     add_proxy(db, "7.7.7.7:1", login_use_proxy=1)
     add_proxy(db, "6.6.6.6:1", platform="public", username="u", password="p")
-    assert d1_pool.lease_candidates("facebook", "pool_a")[0]["login_use_proxy"] is True
-    d1_pool.mark_proxy_used(1)
+    assert proxies.lease_candidates("facebook", "pool_a")[0]["login_use_proxy"] is True
+    proxies.mark_proxy_used(1)
     assert row(db, "platform_proxies", id=1)["last_used_at"] is not None
-    found, meta = d1_pool.public_proxy_row(2)
+    found, meta = proxies.public_proxy_row(2)
     assert found["proxy_url"] == "6.6.6.6:1" and meta is False
-    assert d1_pool.public_proxy_row(99) == (None, False)
+    assert proxies.public_proxy_row(99) == (None, False)
 
 
 def test_provider_use_and_events_timeline(db):
@@ -303,8 +303,8 @@ def test_provider_use_and_events_timeline(db):
         "INSERT INTO proxy_providers (key, api_url, token, updated_at) VALUES ('p', 'https://x', 'tok', ?)", [_iso()]
     )
     db.commit()
-    assert d1_pool.get_provider_row("p")["token"] == "tok" and d1_pool.get_provider_row("khac") is None
-    d1_pool.record_provider_use("p", "ok")
+    assert proxies.get_provider_row("p")["token"] == "tok" and proxies.get_provider_row("khac") is None
+    proxies.record_provider_use("p", "ok")
     assert row(db, "proxy_providers", key="p")["last_status"] == "ok"
 
     account_events.record("facebook", "Acc@X.com", "one", note="a")
@@ -372,8 +372,8 @@ def test_lease_candidates_only_return_the_given_pool(db):
     add_proxy(db, "2.2.2.2:2", pool_id="pool_b")
     add_proxy(db, "3.3.3.3:3", pool_id=None)
     add_proxy(db, "4.4.4.4:4", platform="tiktok", pool_id="pool_a")  # đúng pool nhưng sai nền tảng
-    assert [p["proxy_url"] for p in d1_pool.lease_candidates("facebook", "pool_a")] == ["1.1.1.1:1"]
-    assert [p["proxy_url"] for p in d1_pool.lease_candidates("facebook", "pool_b")] == ["2.2.2.2:2"]
+    assert [p["proxy_url"] for p in proxies.lease_candidates("facebook", "pool_a")] == ["1.1.1.1:1"]
+    assert [p["proxy_url"] for p in proxies.lease_candidates("facebook", "pool_b")] == ["2.2.2.2:2"]
 
 
 def test_guest_proxy_paths_ignore_pools(db):
@@ -385,17 +385,17 @@ def test_guest_proxy_paths_ignore_pools(db):
 
 def test_session_host_claim_is_atomic_and_set_overrides(db, monkeypatch):
     add_account(db, "a1")
-    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    monkeypatch.setattr(accounts, "_session_host_available", True)
 
-    assert d1_pool.get_session_host("facebook", "a1@x.com") is None
-    assert d1_pool.claim_session_host("facebook", "a1@x.com", "mac") is True
-    assert d1_pool.claim_session_host("facebook", "a1@x.com", "vps") is False
-    assert d1_pool.get_session_host("facebook", "a1@x.com") == "mac"
-    assert d1_pool.get_accounts("facebook")[0]["session_host"] == "mac"
-    assert d1_pool.set_session_host("facebook", "a1@x.com", "vps") is True
-    assert d1_pool.get_session_host("facebook", "a1@x.com") == "vps"
-    assert d1_pool.set_session_host("facebook", "a1@x.com", None) is True
-    assert d1_pool.claim_session_host("facebook", "a1@x.com", "vps") is True
+    assert accounts.get_session_host("facebook", "a1@x.com") is None
+    assert accounts.claim_session_host("facebook", "a1@x.com", "mac") is True
+    assert accounts.claim_session_host("facebook", "a1@x.com", "vps") is False
+    assert accounts.get_session_host("facebook", "a1@x.com") == "mac"
+    assert accounts.get_accounts("facebook")[0]["session_host"] == "mac"
+    assert accounts.set_session_host("facebook", "a1@x.com", "vps") is True
+    assert accounts.get_session_host("facebook", "a1@x.com") == "vps"
+    assert accounts.set_session_host("facebook", "a1@x.com", None) is True
+    assert accounts.claim_session_host("facebook", "a1@x.com", "vps") is True
 
 
 def _cookie_of(db, account_id):
@@ -404,25 +404,25 @@ def _cookie_of(db, account_id):
 
 def test_update_cookie_is_guarded_by_session_owner(db, monkeypatch, caplog):
     """Máy không phải chủ phiên không được ghi cookie về DB; chủ hoặc phiên chưa ai nhận thì ghi được."""
-    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    monkeypatch.setattr(accounts, "_session_host_available", True)
     add_account(db, "a1", cookie="old", session_host="mac")
     row_id = db.execute("SELECT id FROM platform_accounts WHERE account_id = 'a1'").fetchone()[0]
 
-    assert d1_pool.update_account_cookie("facebook", row_id, "from-vps", "vps") is False
+    assert accounts.update_account_cookie("facebook", row_id, "from-vps", "vps") is False
     assert _cookie_of(db, "a1") == "old"
-    assert d1_pool.update_account_cookie("facebook", row_id, "from-mac", "mac") is True
+    assert accounts.update_account_cookie("facebook", row_id, "from-mac", "mac") is True
     assert _cookie_of(db, "a1") == "from-mac"
 
-    d1_pool.set_session_host("facebook", "a1@x.com", None)
-    assert d1_pool.update_account_cookie("facebook", row_id, "unclaimed", "vps") is True
-    d1_pool.set_session_host("facebook", "a1@x.com", "")
-    assert d1_pool.update_account_cookie("facebook", row_id, "blank-owner", "vps") is True
+    accounts.set_session_host("facebook", "a1@x.com", None)
+    assert accounts.update_account_cookie("facebook", row_id, "unclaimed", "vps") is True
+    accounts.set_session_host("facebook", "a1@x.com", "")
+    assert accounts.update_account_cookie("facebook", row_id, "blank-owner", "vps") is True
 
 
 def test_update_cookie_without_owner_host_keeps_old_behaviour(db, monkeypatch):
     """TikTok không có khoá phiên theo máy: không truyền owner_host thì ghi bất kể session_host."""
-    monkeypatch.setattr(d1_pool, "_session_host_available", True)
+    monkeypatch.setattr(accounts, "_session_host_available", True)
     add_account(db, "t1", platform="tiktok", cookie="old", session_host="mac")
     row_id = db.execute("SELECT id FROM platform_accounts WHERE account_id = 't1'").fetchone()[0]
-    assert d1_pool.update_account_cookie("tiktok", row_id, "new") is True
+    assert accounts.update_account_cookie("tiktok", row_id, "new") is True
     assert _cookie_of(db, "t1") == "new"

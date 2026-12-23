@@ -29,6 +29,7 @@ from social_crawler.clients.kafka import RAW_POSTS_TOPIC, KafkaPublisher
 from social_crawler.clients.redis import RedisCache, enable_dedupe_cache
 from social_crawler.constants.facebook import SEEN_POSTS_KEY, SEEN_POSTS_TTL_SECONDS
 from social_crawler.core.logger import get_logger
+from social_crawler.db.knobs import knob
 from social_crawler.spiders.common.comet_errors import GraphQLResponseError, GraphQLSchemaError
 from social_crawler.spiders.common.comet_spider import COMET_SPIDER_ERRORS, CometSpiderMixin
 from social_crawler.spiders.common.post_log import log_crawled_post
@@ -44,10 +45,9 @@ MAX_PAGES_WITHOUT_NEW = 2
 MAX_PAGES_WITHOUT_NEW_SHARED = 1
 
 # Lọc bài theo ngày phía Facebook (graphql_client.page_feed after_ts): chỉ xin bài tạo sau lần cào xong gần nhất của trang (lùi
-# PAGE_FEED_OVERLAP_HOURS phòng bài đăng trễ / lệch giờ), không sớm hơn since_days. Trang không có bài mới tốn đúng 1 request; bài
+# page_feed_overlap_hours phòng bài đăng trễ / lệch giờ), không sớm hơn since_days. Trang không có bài mới tốn đúng 1 request; bài
 # ghim không còn chen vào. 0 = tắt (lật bảng tin như cũ).
 TIME_FILTER_ENABLED = os.getenv("FB_PAGE_FEED_TIME_FILTER", "1") not in ("0", "false", "False", "")
-PAGE_FEED_OVERLAP_HOURS = float(os.getenv("FB_PAGE_FEED_OVERLAP_HOURS", "6"))
 LAST_CRAWL_KEY_TMPL = "facebook:page_feed_last:{page_id}"
 LAST_CRAWL_TTL_SECONDS = 30 * 86400
 
@@ -166,7 +166,7 @@ class FacebookPageFeedSpider(CometSpiderMixin, scrapy.Spider):
 
         last = self._cache.get(LAST_CRAWL_KEY_TMPL.format(page_id=self.page_id)) if self._cache else None
         if isinstance(last, (int, float)):
-            return max(self.since_ts, float(last) - PAGE_FEED_OVERLAP_HOURS * 3600)
+            return max(self.since_ts, float(last) - knob("page_feed_overlap_hours") * 3600)
 
         return self.since_ts
 

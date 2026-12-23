@@ -1,8 +1,8 @@
 import re
 
-from social_crawler.spiders.youtube._compat import Logger
+from social_crawler.core.logger import get_logger
 
-logger = Logger.get(__name__)
+logger = get_logger(__name__)
 
 
 # "1,7 N" (nghìn), "2,3 Tr" (triệu), "1 tỷ"; tiếng Anh "1.7K", "2.3M", "1B". Bản của data-miner đọc "1,7 N" thành 17 và

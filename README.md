@@ -166,13 +166,13 @@ login entirely:
 python -m social_crawler.spiders.facebook.auth.bootstrap --cookies-file my_cookies.json
 ```
 
-**Keep Facebook/Threads sessions warm** (home-feed browse: scroll, a few likes, at most one short comment, open a couple of posts then go back; skips accounts with no cached session instead of typing passwords):
+**Keep Threads sessions warm** (home-feed browse: scroll and open a couple of posts then go back, no like/follow/comment; skips accounts with no cached session instead of typing passwords; Facebook is not nurtured this way):
 
 ```bash
 python -m social_crawler.accounts.nurture
-python -m social_crawler.accounts.nurture --platform facebook --show-browser
+python -m social_crawler.accounts.nurture --platform threads --show-browser
 python -m social_crawler.accounts.nurture --account bat.9337632
-python -m social_crawler.accounts.nurture --no-like --no-comment --visits 0
+python -m social_crawler.accounts.nurture --visits 0
 ```
 
 **2. Crawl:**

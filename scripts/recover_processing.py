@@ -18,9 +18,9 @@ import sys
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.consumer.queues import (
-    IDLE_LEGACY_PROCESSING_KEY_TMPL,
+    IDLE_PROCESSING_PREFIX_TMPL,
     IDLE_QUEUE_KEY_TMPL,
-    PRIORITY_LEGACY_PROCESSING_KEY_TMPL,
+    PRIORITY_PROCESSING_PREFIX_TMPL,
     PRIORITY_QUEUE_KEY_TMPL,
 )
 from social_crawler.core import env  # noqa: F401 - nạp .env
@@ -36,13 +36,13 @@ def lists_for(instance: str) -> list[tuple[str, str]]:
         pairs.append(
             (
                 PRIORITY_QUEUE_KEY_TMPL.format(platform=platform),
-                f"{PRIORITY_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform)}:{instance}",
+                f"{PRIORITY_PROCESSING_PREFIX_TMPL.format(platform=platform)}:{instance}",
             )
         )
         pairs.append(
             (
                 IDLE_QUEUE_KEY_TMPL.format(platform=platform),
-                f"{IDLE_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform)}:{instance}",
+                f"{IDLE_PROCESSING_PREFIX_TMPL.format(platform=platform)}:{instance}",
             )
         )
     return pairs

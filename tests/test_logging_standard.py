@@ -22,7 +22,7 @@ BANNED_KWARGS = {"exc", "err", "e", "cause", "message", "msg", "detail", "detail
 # `_telegram_worker` (không gọi logger được vì sẽ đệ quy vào chính hàng đợi Telegram). `logging.getLogger` chỉ để gắn handler/bộ lọc
 # vào logger của thư viện bên thứ ba hoặc shim cho mã port.
 PRINT_ALLOWED_FUNCTIONS = {"main", "_telegram_worker"}
-STDLIB_LOGGING_ALLOWED = {"social_crawler/core/crawl_outcome.py", "social_crawler/spiders/youtube/_compat.py"}
+STDLIB_LOGGING_ALLOWED = {"social_crawler/core/crawl_outcome.py"}
 
 
 def _files():

@@ -2,8 +2,7 @@
 Dựng storage_state Playwright từ trường `cookie` thô của một dòng platform_accounts tiktok
 - cùng ý tưởng với facebook.auth.cookies.build_storage_state_from_cookies /
 threads.auth.cookies.build_storage_state_from_cookies, nhưng cho domain cookie
-.tiktok.com. parse_cookie_header / load_exported_cookies hoàn toàn chung, nên được dùng
-lại từ facebook.auth.cookies.
+.tiktok.com. Đọc header Cookie và dựng storage_state dùng chung ở spiders/common/session_state.
 
 import_cookies ghi session đã dán lên dòng platform_accounts đã ghim (TikTok không có cache
 storage_state trong Redis). Bước bắt danh tính tiếp theo vẫn nằm ở auth/bootstrap.py, cùng
@@ -12,94 +11,33 @@ hai bước như import cookie rồi refresh token của Facebook.
 
 from __future__ import annotations
 
-import json
-import re
-import time
-
 from social_crawler.core.logger import get_logger
 from social_crawler.db.accounts import get_account_pk, update_account_cookie, update_tiktok_identity
+from social_crawler.spiders.common.session_state import (
+    build_storage_state_from_cookies as build_storage_state_from_cookies_for,
+)
+from social_crawler.spiders.common.session_state import cookie_map, to_cookie_header
 from social_crawler.spiders.facebook.auth.accounts import account_key as normalize_account_key
-from social_crawler.spiders.facebook.auth.cookies import parse_cookie_header as parse_raw_cookie_header
 
 logger = get_logger(__name__)
 
 # TikTok web đã đăng nhập: ttwid là cookie khách/thiết bị mà mọi request cần; sessionid mới
 # là phiên đăng nhập thật (client.py đặt user_is_login dựa vào nó).
 REQUIRED_LOGIN_COOKIES = ("ttwid", "sessionid")
-_COOKIE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-_MAX_COOKIE_NAME_LEN = 64
+_HTTP_ONLY_COOKIES = frozenset({"sessionid", "sid_tt", "sid_guard"})
 
 __all__ = [
     "REQUIRED_LOGIN_COOKIES",
     "build_storage_state_from_cookies",
-    "cookie_map",
     "import_cookies",
-    "is_valid_cookie_name",
-    "parse_cookie_header",
-    "to_cookie_header",
 ]
 
 
-def is_valid_cookie_name(name: str) -> bool:
-    """Bỏ rác do Playwright/tách header (giá trị bị đẩy lên thành tên). Một lần restore từng lưu
-    một khối MSA 400 ký tự kết thúc bằng `|tt_csrf_token` làm tên cookie; item_list đã đăng
-    nhập sau đó trả 200 rỗng.
-
-    Returns:
-        `True` khi điều kiện được thoả mãn, `False` trong trường hợp còn lại.
-    """
-    return bool(name) and len(name) <= _MAX_COOKIE_NAME_LEN and _COOKIE_NAME_RE.fullmatch(name) is not None
-
-
-def parse_cookie_header(raw: str) -> dict[str, str]:
-    """Phân tích `cookie_header`.
-
-    Args:
-        raw: Giá trị thô từ nguồn dữ liệu.
-    """
-    return cookie_map(parse_raw_cookie_header(raw or ""))
-
-
-def cookie_map(cookies: dict[str, str] | list[dict] | str) -> dict[str, str]:
-    if isinstance(cookies, str):
-        text = cookies.strip()
-        if text[:1] in "[{":
-            try:
-                return cookie_map(json.loads(text))
-            except json.JSONDecodeError:
-                pass  # không phải JSON: thử đọc như header Cookie thô bên dưới
-        return cookie_map(parse_raw_cookie_header(text))
-    if isinstance(cookies, list):
-        items = ((str(c["name"]), str(c.get("value") or "")) for c in cookies if c.get("name"))
-    else:
-        items = ((str(k), str(v)) for k, v in cookies.items())
-    return {name: value for name, value in items if is_valid_cookie_name(name) and ";" not in value}
-
-
-def to_cookie_header(cookies: dict[str, str] | list[dict] | str) -> str:
-    mapping = cookie_map(cookies)
-    return "; ".join(f"{name}={value}" for name, value in mapping.items())
-
-
 def build_storage_state_from_cookies(cookies: dict[str, str] | list[dict] | str) -> dict:
-    """Cùng ý tưởng với facebook.auth.cookies.build_storage_state_from_cookies, nhưng cho domain
-    cookie .tiktok.com."""
-    mapping = cookie_map(cookies)
-    expires = time.time() + 365 * 24 * 3600
-    cookie_list = [
-        {
-            "name": name,
-            "value": value,
-            "domain": ".tiktok.com",
-            "path": "/",
-            "expires": expires,
-            "httpOnly": name in ("sessionid", "sid_tt", "sid_guard"),
-            "secure": True,
-            "sameSite": "Lax",
-        }
-        for name, value in mapping.items()
-    ]
-    return {"cookies": cookie_list, "origins": []}
+    """Dựng storage_state Playwright cho domain .tiktok.com (logic chung ở spiders/common/session_state)."""
+    return build_storage_state_from_cookies_for(
+        cookies, domain=".tiktok.com", http_only=_HTTP_ONLY_COOKIES, same_site="Lax"
+    )
 
 
 def import_cookies(cookies: dict[str, str] | list[dict] | str, account: str | None = None) -> None:

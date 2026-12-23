@@ -191,25 +191,25 @@ def test_bootstrap_with_no_account_at_all_raises_plain_error(monkeypatch, platfo
 
 
 def test_default_slot_is_only_usable_for_manual_login(monkeypatch):
-    from social_crawler.db import d1, d1_pool
+    from social_crawler.db import accounts, d1
 
     monkeypatch.setattr(d1, "query", lambda sql, params=None: [])
 
-    assert d1_pool.is_account_usable("facebook", "default") is False
-    assert d1_pool.is_account_usable("facebook", "default", allow_default=True) is True
-    assert d1_pool.is_account_usable("facebook", "da-xoa", allow_default=True) is False
+    assert accounts.is_account_usable("facebook", "default") is False
+    assert accounts.is_account_usable("facebook", "default", allow_default=True) is True
+    assert accounts.is_account_usable("facebook", "da-xoa", allow_default=True) is False
 
 
 def test_is_account_usable_fails_closed_on_d1_error(monkeypatch):
-    from social_crawler.db import d1, d1_pool
+    from social_crawler.db import accounts, d1
 
     def broken(sql, params=None):
         raise d1.D1Error("no such column: pool_id")
 
     monkeypatch.setattr(d1, "query", broken)
 
-    assert d1_pool.is_account_usable("facebook", "acc") is False
-    assert d1_pool.is_account_usable("facebook", "default", allow_default=True) is False
+    assert accounts.is_account_usable("facebook", "acc") is False
+    assert accounts.is_account_usable("facebook", "default", allow_default=True) is False
 
 
 def test_required_proxy_with_account_raises_even_when_platform_has_no_proxy_rows(monkeypatch):

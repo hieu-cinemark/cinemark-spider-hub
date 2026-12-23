@@ -2,7 +2,7 @@ import asyncio
 import base64
 from typing import Literal
 
-from social_crawler.spiders.youtube._compat import Logger
+from social_crawler.core.logger import get_logger
 from social_crawler.spiders.youtube.client import (
     create_httpx_client,
     get_context,
@@ -12,7 +12,7 @@ from social_crawler.spiders.youtube.client import (
 from social_crawler.spiders.youtube.config import ENDPOINT_NEXT
 from social_crawler.spiders.youtube.utils import parse_comment_count, parse_view_count
 
-logger = Logger.get(__name__)
+logger = get_logger(__name__)
 
 
 def _build_comment_sort_token(video_id: str, sort: str = "top") -> str:

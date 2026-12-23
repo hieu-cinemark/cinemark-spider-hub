@@ -25,8 +25,8 @@ from curl_cffi import requests as cr
 
 from social_crawler.clients.redis import RedisCache
 from social_crawler.core import env  # noqa: F401 - nạp .env
+from social_crawler.db.d1 import connect
 from social_crawler.db.proxies import proxy_row
-from social_crawler.db.script_connect import connect
 from social_crawler.runtime import proxy_lease
 from social_crawler.runtime.pool import AccountHasNoPoolError, build_proxy_url
 

@@ -83,7 +83,7 @@ from social_crawler.constants.tiktok import (
     SEEN_POSTS_KEY,
 )
 from social_crawler.core.logger import get_logger
-from social_crawler.db.proxy_settings import get_setting
+from social_crawler.db.proxy_settings import get_setting, get_setting_or
 from social_crawler.runtime import pool
 from social_crawler.spiders.common.error_alerts import note_transient_error
 from social_crawler.spiders.common.post_log import log_crawled_post
@@ -340,14 +340,14 @@ class TikTokHashtagSearchSpider(scrapy.Spider):
     def _use_logged_in_account(self) -> bool:
         """Có được thử tài khoản đăng nhập trước không (mặc định có)."""
         try:
-            return bool(get_setting("tiktok_use_logged_in_account"))
+            return bool(get_setting_or("tiktok_use_logged_in_account", True))
         except Exception:  # noqa: BLE001 - thiếu cấu hình thì giữ hành vi cũ
             return True
 
     def _guest_fallback_enabled(self) -> bool:
         """Tài khoản hỏng hết thì có được chuyển sang khách không (mặc định có)."""
         try:
-            if not bool(get_setting("tiktok_guest_fallback_enabled")):
+            if not bool(get_setting_or("tiktok_guest_fallback_enabled", True)):
                 logger.warning("tiktok_guest_fallback_disabled", hashtag=self.hashtag)
                 return False
             return True

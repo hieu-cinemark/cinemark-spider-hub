@@ -440,7 +440,8 @@ if __name__ == "__main__":
         bind_run_id(args.run_id)
 
     if args.cookies_file:
-        from social_crawler.spiders.facebook.auth.cookies import import_cookies, load_exported_cookies
+        from social_crawler.spiders.common.session_state import load_exported_cookies
+        from social_crawler.spiders.facebook.auth.cookies import import_cookies
 
         import_cookies(
             load_exported_cookies(Path(args.cookies_file).read_text(encoding="utf-8")),

@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import sys
 
-from social_crawler.db.script_connect import connect
+from social_crawler.db.d1 import connect
 
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _HOSTPORT = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b|\b[a-z0-9.-]+:\d+\b", re.IGNORECASE)

@@ -59,7 +59,7 @@ from social_crawler.consumer.queues import (
 )
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, tiktok_slots
-from social_crawler.runtime.task_queue import is_platform_draining, restore_pending
+from social_crawler.runtime.task_state import is_platform_draining, restore_pending
 from social_crawler.spiders.facebook.auth.public_comments import MAX_PUBLIC_COMMENT_WORKERS
 
 # Một request thất bại vì pool.acquire_proxy_for_account(required=True) thấy cả pool
@@ -445,7 +445,7 @@ async def run() -> None:
         # Chỉ Facebook có nhiều consumer Kafka (mỗi làn một tài khoản). TikTok, YouTube... một consumer: TikTok chuyển message sang
         # hàng đợi Redis cho các worker bên dưới (số job chạy thật do runtime/tiktok_slots.py giới hạn, dashboard đổi được).
         if platform == "facebook":
-            for lane in range(lanes.LANES):
+            for lane in range(lanes.lane_count()):
                 task = asyncio.create_task(
                     _run_platform_consumer(platform, group_id, lane), name=f"{platform}-lane-{lane}"
                 )

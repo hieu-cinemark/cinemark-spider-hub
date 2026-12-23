@@ -6,6 +6,7 @@ import asyncio
 import os
 import random
 import time
+from collections.abc import Awaitable, Callable
 
 import httpx
 from aiokafka import AIOKafkaConsumer
@@ -17,7 +18,6 @@ from social_crawler.consumer.common import (
     FACEBOOK_LOCAL_PROCESSING_KEY,
     FACEBOOK_LOCAL_QUEUE_KEY,
     LOCAL_ONLY_JOB_TYPES,
-    TIKTOK_LEGACY_PROCESSING_KEY,
     TIKTOK_QUEUE_KEY,
     logger,
     page_feed_local_enabled,
@@ -38,10 +38,11 @@ from social_crawler.consumer.jobs import public_page as public_page_job
 from social_crawler.consumer.jobs import threads_channel as threads_channel_job
 from social_crawler.consumer.jobs import youtube as youtube_job
 from social_crawler.consumer.process import sleep_interruptible
+from social_crawler.db.knobs import knob
 from social_crawler.db.proxy_settings import get_proxy_settings
 from social_crawler.runtime import lanes, search_budget, tiktok_slots
 from social_crawler.runtime.job_queue import JobQueue
-from social_crawler.runtime.task_queue import is_platform_draining, restore_pending
+from social_crawler.runtime.task_state import is_platform_draining, restore_pending
 from social_crawler.spiders.facebook.auth.public_comments import (
     PUBLIC_COMMENTS_QUEUE_KEY,
     public_comment_proxy_ids,
@@ -62,13 +63,8 @@ PRIORITY_POLL_SECONDS = 15
 # khởi động sau trả nó về hàng đợi thay vì mất (trước 22/10/2026 RPOP lấy hẳn ra - job dở là mất).
 # Danh sách đang chạy riêng theo instance (như TikTok / YouTube): Mac và VPS dùng chung Redis, nên khởi động lại một máy chỉ được trả
 # job của CHÍNH nó, không được trả nhầm job máy kia đang chạy (sẽ chạy trùng).
-PRIORITY_LEGACY_PROCESSING_KEY_TMPL = "crawl_priority:{platform}:processing"
-PRIORITY_PROCESSING_KEY_TMPL = PRIORITY_LEGACY_PROCESSING_KEY_TMPL + ":{instance}"
-
-
-def legacy_recovery_enabled() -> bool:
-    """RECOVER_LEGACY_PROCESSING=1: trả danh sách processing chung cũ (không hậu tố instance) về hàng đợi. Chỉ bật một lần."""
-    return os.getenv("RECOVER_LEGACY_PROCESSING", "").strip() == "1"
+PRIORITY_PROCESSING_PREFIX_TMPL = "crawl_priority:{platform}:processing"
+PRIORITY_PROCESSING_KEY_TMPL = PRIORITY_PROCESSING_PREFIX_TMPL + ":{instance}"
 
 
 def _priority_queue(platform: str) -> JobQueue:
@@ -79,21 +75,12 @@ def _priority_queue(platform: str) -> JobQueue:
 
 
 def recover_priority_queue(platform: str) -> None:
-    """Trả job ưu tiên còn dở của CHÍNH instance này về hàng đợi. Danh sách đang chạy chung cũ (không hậu tố, trước khi tách theo
-    instance) CHỈ được trả khi đặt RECOVER_LEGACY_PROCESSING=1 (làm một lần lúc chuyển, trên đúng một máy, khi không còn bản cũ nào
-    chạy): nếu trả mỗi lần khởi động thì job máy kia (bản cũ) đang chạy bị chạy trùng.
+    """Trả job ưu tiên còn dở của CHÍNH instance này về hàng đợi (không đụng danh sách của instance khác, vì sẽ chạy trùng).
 
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    cache = RedisCache()
-    moved = _priority_queue(platform).recover(cache)
-    if legacy_recovery_enabled():
-        legacy = JobQueue(
-            PRIORITY_QUEUE_KEY_TMPL.format(platform=platform),
-            PRIORITY_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform),
-        )
-        moved += legacy.recover(cache)
+    moved = _priority_queue(platform).recover(RedisCache())
     if moved:
         logger.warning("priority_requests_recovered", platform=platform, count=moved)
 
@@ -112,8 +99,8 @@ def warn_instance_setup(platforms: list[str] | None = None) -> None:
     cache = RedisCache()
     foreign = {}
     for pattern in (
-        PRIORITY_LEGACY_PROCESSING_KEY_TMPL.format(platform="*") + ":*",
-        IDLE_LEGACY_PROCESSING_KEY_TMPL.format(platform="*") + ":*",
+        PRIORITY_PROCESSING_PREFIX_TMPL.format(platform="*") + ":*",
+        IDLE_PROCESSING_PREFIX_TMPL.format(platform="*") + ":*",
     ):
         for key in cache.scan_keys(pattern):
             if key.endswith(f":{lanes.INSTANCE_ID}"):
@@ -330,8 +317,8 @@ async def _restore_pending_safely(request: dict) -> None:
 # ưu tiên, hoặc trong giờ yên lặng Meta. Job loại khác lọt vào đây bị bỏ - chúng cần tài khoản, không được chạy lúc nghỉ.
 IDLE_QUEUE_KEY_TMPL = "crawl_idle:{platform}"
 # Danh sách đang chạy riêng theo instance - lý do như PRIORITY_PROCESSING_KEY_TMPL.
-IDLE_LEGACY_PROCESSING_KEY_TMPL = "crawl_idle:{platform}:processing"
-IDLE_PROCESSING_KEY_TMPL = IDLE_LEGACY_PROCESSING_KEY_TMPL + ":{instance}"
+IDLE_PROCESSING_PREFIX_TMPL = "crawl_idle:{platform}:processing"
+IDLE_PROCESSING_KEY_TMPL = IDLE_PROCESSING_PREFIX_TMPL + ":{instance}"
 IDLE_JOB_TYPES = {"post_metrics"}
 
 
@@ -343,19 +330,12 @@ def _idle_queue(platform: str) -> JobQueue:
 
 
 def recover_idle_queue(platform: str) -> None:
-    """Trả job rảnh còn dở của CHÍNH instance này về hàng đợi; danh sách chung cũ (không hậu tố) chỉ được trả khi
-    RECOVER_LEGACY_PROCESSING=1, như recover_priority_queue.
+    """Trả job rảnh còn dở của CHÍNH instance này về hàng đợi, như recover_priority_queue.
 
     Args:
         platform: Nền tảng có dữ liệu cần xử lý.
     """
-    cache = RedisCache()
-    moved = _idle_queue(platform).recover(cache)
-    if legacy_recovery_enabled():
-        legacy = JobQueue(
-            IDLE_QUEUE_KEY_TMPL.format(platform=platform), IDLE_LEGACY_PROCESSING_KEY_TMPL.format(platform=platform)
-        )
-        moved += legacy.recover(cache)
+    moved = _idle_queue(platform).recover(RedisCache())
     if moved:
         logger.warning("idle_requests_recovered", platform=platform, count=moved)
 
@@ -398,6 +378,35 @@ async def run_one_idle_job(platform: str) -> bool:
     if not requeued:
         await asyncio.to_thread(queue.ack, cache, raw)
     return True
+
+
+async def run_worker_loop(
+    name: str,
+    slot: int,
+    active_fn: Callable[[], int] | None,
+    run_one: Callable[[], Awaitable[bool]],
+    poll: float,
+) -> None:
+    """Vòng lặp chung của mọi worker chạy nền: lặp gọi `run_one`, nghỉ `poll` giây khi không có việc hoặc lỗi.
+
+    Args:
+        name: Tên nhóm worker (dùng cho log).
+        slot: Vị trí của worker trong nhóm; worker có slot >= số đang bật thì đứng chờ.
+        active_fn: Hàm trả số worker đang bật (đọc từ cài đặt dashboard, đổi không cần restart); None = luôn bật.
+        run_one: Làm một lượt, trả True khi đã có việc (lượt kế chạy ngay), False khi không có việc.
+        poll: Số giây nghỉ khi không có việc.
+    """
+    logger.info("worker_started", name=name, slot=slot)
+    while True:
+        try:
+            worked = False
+            if active_fn is None or slot < await asyncio.to_thread(active_fn):
+                worked = await run_one()
+        except Exception as exc:  # noqa: BLE001 - Redis / DB chập chờn: run() coi worker kết thúc là lỗi cả tiến trình
+            logger.error("worker_loop_error", name=name, slot=slot, error=exc)
+            worked = False
+        if not worked:
+            await asyncio.sleep(poll)
 
 
 # Đọc page không đăng nhập (03/11/2026): không dùng tài khoản và một job có thể chạy hàng chục phút, nên có worker song song
@@ -451,24 +460,19 @@ async def _run_one_public_page(cache: RedisCache) -> bool:
 
 
 async def run_public_pages_worker(slot: int) -> None:
-    """Chạy `public_pages_worker`.
+    """Worker đọc page Facebook không đăng nhập; worker ngoài số proxy public x public_pages_per_proxy (proxy_settings) thì đứng chờ.
 
     Args:
         slot: Vị trí của tác vụ trong nhóm worker.
     """
     cache = RedisCache()
-    logger.info("public_pages_worker_started", slot=slot)
-    while True:
-        try:
-            # Worker ngoài số proxy public x public_pages_per_proxy (proxy_settings) thì đứng chờ.
-            worked = (slot < await asyncio.to_thread(public_page_job.active_workers)) and await _run_one_public_page(
-                cache
-            )
-        except Exception as exc:  # noqa: BLE001 - Redis / DB chập chờn: run() coi worker kết thúc là lỗi cả tiến trình
-            logger.error("public_pages_worker_error", slot=slot, error=exc)
-            worked = False
-        if not worked:
-            await asyncio.sleep(PUBLIC_PAGES_POLL_SECONDS)
+    await run_worker_loop(
+        "public_pages",
+        slot,
+        public_page_job.active_workers,
+        lambda: _run_one_public_page(cache),
+        PUBLIC_PAGES_POLL_SECONDS,
+    )
 
 
 # Bình luận Facebook ẩn danh nhiều proxy (02/12/2026): setting public_comments_proxy_ids = "42,43" -> worker thứ i dùng proxy thứ i,
@@ -512,21 +516,15 @@ async def _run_one_public_comments(cache: RedisCache, slot: int) -> bool:
 
 
 async def run_public_comments_worker(slot: int) -> None:
-    """Chạy `public_comments_worker`.
+    """Worker bình luận Facebook ẩn danh; worker thứ i dùng proxy thứ i (`_run_one_public_comments` tự thoát khi không có proxy).
 
     Args:
         slot: Vị trí của tác vụ trong nhóm worker.
     """
     cache = RedisCache()
-    logger.info("public_comments_worker_started", slot=slot)
-    while True:
-        try:
-            worked = await _run_one_public_comments(cache, slot)
-        except Exception as exc:  # noqa: BLE001 - Redis / DB chập chờn: run() coi worker kết thúc là lỗi cả tiến trình
-            logger.error("public_comments_worker_error", slot=slot, error=exc)
-            worked = False
-        if not worked:
-            await asyncio.sleep(PUBLIC_PAGES_POLL_SECONDS)
+    await run_worker_loop(
+        "public_comments", slot, None, lambda: _run_one_public_comments(cache, slot), PUBLIC_PAGES_POLL_SECONDS
+    )
 
 
 # Kênh Threads không đăng nhập (13/11/2026): như page Facebook không đăng nhập - không tài khoản, job dài, nên worker riêng chạy
@@ -570,45 +568,40 @@ async def _run_one_threads_channel(cache: RedisCache, slot: int) -> bool:
 
 
 async def run_threads_channel_worker(slot: int) -> None:
-    """Chạy `threads_channel_worker`.
+    """Worker đọc kênh Threads không đăng nhập.
 
     Args:
         slot: Vị trí của tác vụ trong nhóm worker.
     """
     cache = RedisCache()
-    logger.info("threads_channel_worker_started", slot=slot)
-    while True:
-        try:
-            worked = slot < threads_channel_job.active_workers() and await _run_one_threads_channel(cache, slot)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("threads_channel_worker_error", slot=slot, error=exc)
-            worked = False
-        if not worked:
-            await asyncio.sleep(PUBLIC_PAGES_POLL_SECONDS)
+    await run_worker_loop(
+        "threads_channel",
+        slot,
+        threads_channel_job.active_workers,
+        lambda: _run_one_threads_channel(cache, slot),
+        PUBLIC_PAGES_POLL_SECONDS,
+    )
 
 
 # Làn YouTube (13/11/2026): không tài khoản, toàn HTTP nhẹ - youtube_lanes (proxy_settings) worker chạy song song trong tiến trình, đọc hàng
 # đợi Redis mà vòng Kafka của YouTube chuyển sang (dispatch.handle_request). Tìm kiếm/kênh đi trước bình luận.
 YOUTUBE_IDLE_POLL_SECONDS = 3
-YOUTUBE_BLOCK_REST_SECONDS = float(os.getenv("YOUTUBE_BLOCK_REST_SECONDS", "60"))
 
 
 def recover_youtube_queue() -> None:
-    """Trả job YouTube đang chạy dở về hàng đợi: danh sách đang chạy của CHÍNH instance này, và khoá chung cũ (trước 12/12/2026) một
-    lần - khoá cũ chỉ an toàn khi chỉ có một tiến trình (VPS hiện chạy một); sau lần khởi động đầu nó rỗng nên các lần sau không làm gì."""
+    """Trả job YouTube đang chạy dở của CHÍNH instance này về hàng đợi."""
     cache = RedisCache()
     moved = 0
-    for processing_key in (youtube_job.PROCESSING_KEY, youtube_job.LEGACY_PROCESSING_KEY):
-        # Hai hàng chờ chung một khoá đang chạy nên phải phân theo loại job để trả về đúng hàng của nó.
-        scratch = JobQueue(processing_key, f"{processing_key}:recover")
-        while True:
-            raw, request = scratch.claim(cache)
-            if raw is None:
-                break
-            kind = request.get("type") if isinstance(request, dict) else None
-            queue = youtube_job.COMMENTS_QUEUE if kind == "comments" else youtube_job.SEARCH_QUEUE
-            cache.requeue_claim(scratch.processing, queue.key, raw)
-            moved += 1
+    # Hai hàng chờ chung một khoá đang chạy nên phải phân theo loại job để trả về đúng hàng của nó.
+    scratch = JobQueue(youtube_job.PROCESSING_KEY, f"{youtube_job.PROCESSING_KEY}:recover")
+    while True:
+        raw, request = scratch.claim(cache)
+        if raw is None:
+            break
+        kind = request.get("type") if isinstance(request, dict) else None
+        queue = youtube_job.COMMENTS_QUEUE if kind == "comments" else youtube_job.SEARCH_QUEUE
+        cache.requeue_claim(scratch.processing, queue.key, raw)
+        moved += 1
     if moved:
         logger.warning("youtube_requests_recovered", count=moved)
 
@@ -645,13 +638,13 @@ async def _run_one_youtube_job(cache: RedisCache, lane: int) -> bool:
                 "youtube_proxy_failed", lane=lane, had_proxy=bool(proxy), error=type(exc).__name__, telegram=True
             )
             await asyncio.to_thread(queue.requeue, cache, raw)
-            await asyncio.sleep(2 if proxy else YOUTUBE_BLOCK_REST_SECONDS)
+            await asyncio.sleep(2 if proxy else knob("youtube_block_rest_seconds"))
             return True
         if status in (403, 429):
             # YouTube đang chặn lối ra của làn này: trả job về hàng, làn nghỉ một nhịp rồi thử lại.
             logger.warning("youtube_lane_blocked", lane=lane, status=status, telegram=True)
             await asyncio.to_thread(queue.requeue, cache, raw)
-            await asyncio.sleep(YOUTUBE_BLOCK_REST_SECONDS)
+            await asyncio.sleep(knob("youtube_block_rest_seconds"))
             return True
         logger.error("youtube_request_error", lane=lane, error=exc)
         rest = 1.0
@@ -662,7 +655,7 @@ async def _run_one_youtube_job(cache: RedisCache, lane: int) -> bool:
 
 
 async def run_youtube_lane(lane: int) -> None:
-    """Chạy `youtube_lane`.
+    """Làn YouTube số `lane`.
 
     Args:
         lane: Luồng xử lý được chọn.
@@ -671,15 +664,9 @@ async def run_youtube_lane(lane: int) -> None:
     cache = RedisCache()
     # Khoá "job đang chạy" của làn (crawl_job:youtube:lane<N>, cả làn 0) còn sót từ tiến trình trước: dashboard hiện mãi "Đang thu thập".
     await asyncio.to_thread(clear_leftover_job_key, "youtube")
-    logger.info("youtube_lane_started", lane=lane)
-    while True:
-        try:
-            worked = lane < youtube_job.active_lanes() and await _run_one_youtube_job(cache, lane)
-        except Exception as exc:  # noqa: BLE001 - Redis chập chờn: run() coi làn kết thúc là lỗi cả tiến trình
-            logger.error("youtube_lane_error", lane=lane, error=exc)
-            worked = False
-        if not worked:
-            await asyncio.sleep(YOUTUBE_IDLE_POLL_SECONDS)
+    await run_worker_loop(
+        "youtube", lane, youtube_job.active_lanes, lambda: _run_one_youtube_job(cache, lane), YOUTUBE_IDLE_POLL_SECONDS
+    )
 
 
 # Làn TikTok (12/12/2026): TIKTOK_MAX_LANES worker đọc hàng đợi Redis mà vòng Kafka của TikTok chuyển sang (dispatch.handle_request).
@@ -726,11 +713,9 @@ def _tiktok_lock_owner(lane: int) -> str:
 
 def recover_tiktok_queue() -> None:
     """Lúc khởi động: trả job TikTok đang chạy dở của CHÍNH instance này về hàng đợi, xoá khoá độc quyền và khoá "job đang chạy" còn
-    sót của nó. Danh sách đang chạy chung cũ (trước 12/12/2026) cũng được trả một lần - chỉ an toàn khi chỉ có một tiến trình (VPS
-    hiện chạy một); sau lần khởi động đầu nó rỗng nên các lần sau không làm gì."""
+    sót của nó."""
     cache = RedisCache()
     moved = TIKTOK_QUEUE.recover(cache)
-    moved += JobQueue(TIKTOK_QUEUE_KEY, TIKTOK_LEGACY_PROCESSING_KEY).recover(cache)
     if moved:
         logger.warning("tiktok_requests_recovered", count=moved)
     for key in cache.scan_keys(TIKTOK_LOCK_PATTERN):
@@ -875,6 +860,49 @@ async def _run_one_tiktok_job(cache: RedisCache, lane: int) -> str:
     return outcome
 
 
+async def _tiktok_step(cache: RedisCache, lane: int, state: dict[str, int]) -> bool:
+    """Một lượt của worker TikTok kèm phần nghỉ sau lượt đó. True = đã có việc; False = hàng đợi rỗng / hết chỗ (chỗ gọi nghỉ poll).
+
+    Args:
+        cache: Bộ nhớ đệm dùng cho thao tác.
+        lane: Luồng xử lý được chọn.
+        state: Trạng thái giữa các lượt của làn (`exhausted_streak`: số lần cạn proxy liên tiếp).
+    """
+    outcome = await _run_one_tiktok_job(cache, lane)
+    if outcome == "idle":
+        return False
+    if outcome == "busy":
+        # Nghỉ ngắn để không quay vòng gấp khi đầu hàng toàn job đang bị khoá.
+        await asyncio.sleep(TIKTOK_BUSY_REQUEUE_SECONDS)
+        return True
+    if outcome == "exhausted":
+        # Backoff tăng dần theo số lần liên tiếp của làn này (như vòng Kafka), cùng cài đặt exhausted_* ở dashboard.
+        state["exhausted_streak"] += 1
+        streak = state["exhausted_streak"]
+        proxy_settings = await asyncio.to_thread(get_proxy_settings)
+        backoff = min(
+            float(proxy_settings["exhausted_backoff_base_seconds"])
+            * (float(proxy_settings["exhausted_backoff_growth_factor"]) ** (streak - 1)),
+            float(proxy_settings["exhausted_backoff_max_seconds"]),
+        )
+        logger.warning(
+            "platform_proxy_exhausted_pausing",
+            platform="tiktok",
+            consecutive_hits=streak,
+            backoff_seconds=round(backoff, 1),
+        )
+        await sleep_interruptible("tiktok", backoff)
+        return True
+    state["exhausted_streak"] = 0
+    if outcome == "skipped" or is_platform_draining("tiktok"):
+        return True
+    # Khoảng nghỉ giữa hai job của một làn (như vòng Kafka trước đây, nhóm other_job); chỗ và cổng đã nhả nên làn khác chạy tiếp.
+    pause = await asyncio.to_thread(pause_seconds, "other_job")
+    logger.info("inter_request_pause", platform="tiktok", seconds=round(pause, 1))
+    await sleep_interruptible("tiktok", pause)
+    return True
+
+
 async def run_tiktok_lane(lane: int) -> None:
     """Worker TikTok số `lane` (từ 1): lặp lấy job từ hàng đợi Redis (khi bộ giới hạn còn chỗ), chạy, nghỉ giữa hai job; cạn proxy thì
     xếp lại job và nghỉ theo backoff tăng dần. Đặt worker_lane để cổng proxy và khoá "job đang chạy" của job gắn đúng làn này.
@@ -886,45 +914,8 @@ async def run_tiktok_lane(lane: int) -> None:
     cache = RedisCache()
     # Khoá "job đang chạy" của làn còn sót từ tiến trình trước (dashboard hiện mãi "Đang thu thập" nếu không xoá).
     await asyncio.to_thread(clear_leftover_job_key, "tiktok")
-    logger.info("tiktok_lane_started", lane=lane)
-    exhausted_streak = 0
-    while True:
-        try:
-            outcome = await _run_one_tiktok_job(cache, lane)
-        except Exception as exc:  # noqa: BLE001 - Redis chập chờn: run() coi làn kết thúc là lỗi cả tiến trình
-            logger.error("tiktok_lane_error", lane=lane, error=exc)
-            outcome = "idle"
-        if outcome == "idle":
-            await asyncio.sleep(TIKTOK_IDLE_POLL_SECONDS)
-            continue
-        if outcome == "busy":
-            # Nghỉ ngắn để không quay vòng gấp khi đầu hàng toàn job đang bị khoá.
-            await asyncio.sleep(TIKTOK_BUSY_REQUEUE_SECONDS)
-            continue
-        if outcome == "exhausted":
-            # Backoff tăng dần theo số lần liên tiếp của làn này (như vòng Kafka), cùng cài đặt exhausted_* ở dashboard.
-            exhausted_streak += 1
-            proxy_settings = await asyncio.to_thread(get_proxy_settings)
-            backoff = min(
-                float(proxy_settings["exhausted_backoff_base_seconds"])
-                * (float(proxy_settings["exhausted_backoff_growth_factor"]) ** (exhausted_streak - 1)),
-                float(proxy_settings["exhausted_backoff_max_seconds"]),
-            )
-            logger.warning(
-                "platform_proxy_exhausted_pausing",
-                platform="tiktok",
-                consecutive_hits=exhausted_streak,
-                backoff_seconds=round(backoff, 1),
-            )
-            await sleep_interruptible("tiktok", backoff)
-            continue
-        exhausted_streak = 0
-        if outcome == "skipped" or is_platform_draining("tiktok"):
-            continue
-        # Khoảng nghỉ giữa hai job của một làn (như vòng Kafka trước đây, nhóm other_job); chỗ và cổng đã nhả nên làn khác chạy tiếp.
-        pause = await asyncio.to_thread(pause_seconds, "other_job")
-        logger.info("inter_request_pause", platform="tiktok", seconds=round(pause, 1))
-        await sleep_interruptible("tiktok", pause)
+    state = {"exhausted_streak": 0}
+    await run_worker_loop("tiktok", lane, None, lambda: _tiktok_step(cache, lane, state), TIKTOK_IDLE_POLL_SECONDS)
 
 
 async def wait_out_hourly_cap(consumer: AIOKafkaConsumer, platform: str) -> None:

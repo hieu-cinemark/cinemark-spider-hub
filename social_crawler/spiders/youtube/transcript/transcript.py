@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from social_crawler.spiders.youtube._compat import Logger
+from social_crawler.core.logger import get_logger
 
-logger = Logger.get(__name__)
+logger = get_logger(__name__)
 
 _LANG_PRIORITY = ["vi", "en"]
 

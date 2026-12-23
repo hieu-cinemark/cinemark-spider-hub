@@ -4,23 +4,22 @@ tiến trình (InnerTube qua httpx, logic chép từ data-miner: spiders/youtube
 Từ khoá bắt đầu bằng "#" (26/11/2026) là hashtag: đọc 2 tab của trang hashtag (spiders/youtube/hashtag/) thay cho tìm kiếm.
 
 Mục tiêu là gom nhiều video nhất có thể, cả video thường lẫn Shorts: mỗi từ khoá chạy qua nhiều bộ lọc của trang tìm kiếm
-(YOUTUBE_SEARCH_MODES - liên quan, video tải lên trong tuần/tháng/năm, chỉ Shorts...) vì mỗi bộ lọc trả một tập kết quả khác
-nhau; mỗi bộ lọc lật tới youtube_search_pages (proxy_settings) trang và chỉ dừng sớm khi YOUTUBE_SEEN_ONLY_PAGES trang liền không có video
+(youtube_search_modes - liên quan, video tải lên trong tuần/tháng/năm, chỉ Shorts...) vì mỗi bộ lọc trả một tập kết quả khác
+nhau; mỗi bộ lọc lật tới youtube_search_pages (proxy_settings) trang và chỉ dừng sớm khi youtube_seen_only_pages trang liền không có video
 mới. Video mới mới gọi API player (ngày đăng chính xác, like, view, mô tả đầy đủ); video đã thấy trong TTL thì bỏ qua.
 
 Transcript (16/11/2026, công tắc youtube_transcripts): video mới lấy thêm phụ đề (spiders/youtube/transcript/), mỗi video một
 lần, gửi kèm trong trường "transcript" - cinemark-api lưu vào bảng post_transcripts và dùng khi lọc liên quan.
 
-Rác (05/12/2026): tìm kiếm chữ gặp YOUTUBE_MAX_CONSECUTIVE_JUNK video liên tiếp không nhắc từ khoá/tên phim thì dừng bộ lọc đó;
+Rác (05/12/2026): tìm kiếm chữ gặp youtube_max_consecutive_junk video liên tiếp không nhắc từ khoá/tên phim thì dừng bộ lọc đó;
 video rác không gửi lên Kafka. Hashtag không áp dụng luật này.
 
-Proxy: YOUTUBE_PROXY_URL (để trống = IP máy). Bài gửi lên raw_posts với platform="youtube"; bình luận lên raw_comments.
+Proxy: lấy từ danh sách proxy nền tảng 'youtube' (không có proxy = IP máy). Bài gửi lên raw_posts với platform="youtube"; bình luận lên raw_comments.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from typing import Any
 
@@ -30,13 +29,15 @@ from social_crawler.clients.kafka import RAW_COMMENTS_TOPIC, RAW_POSTS_TOPIC, Ka
 from social_crawler.clients.redis import RedisCache
 from social_crawler.consumer.common import CrawlJobFailed, CrawlJobRetryable, crawl_job_key, logger
 from social_crawler.consumer.process import cancel_requested
+from social_crawler.db.knobs import knob
 from social_crawler.db.proxies import list_proxies
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lane_budget
+from social_crawler.runtime.exit_pool import Exit, ExitPool
 from social_crawler.runtime.job_queue import JobQueue
 from social_crawler.runtime.lanes import INSTANCE_ID, worker_lane
 from social_crawler.runtime.pool import build_proxy_url
-from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.runtime.task_state import is_platform_draining
 from social_crawler.spiders.common.keyword_filter import OffTopicGuard
 from social_crawler.spiders.common.post_log import log_crawled_post
 from social_crawler.spiders.youtube.channel.channel import get_channel_videos
@@ -50,20 +51,8 @@ from social_crawler.spiders.youtube.search.search_constants import SEARCH_FILTER
 from social_crawler.spiders.youtube.transcript.transcript import TranscriptBlocked, get_transcript
 from social_crawler.spiders.youtube.utils import parse_relative_time, parse_view_count
 
-SEARCH_MODES = [
-    m.strip()
-    for m in os.getenv(
-        "YOUTUBE_SEARCH_MODES", "relevance,today,week,month,year,shorts,videos,under4,4to20,over20,view_count,newest"
-    ).split(",")
-    if m.strip()
-]
-SEEN_ONLY_PAGES = int(os.getenv("YOUTUBE_SEEN_ONLY_PAGES", "5"))
 # Tìm kiếm chữ của YouTube hay có rác ở cuối (karaoke, nhạc trùng tên phim): một bộ lọc gặp chừng này video LIÊN TIẾP không
 # nhắc từ khoá/tên phim thì dừng bộ lọc đó (mỗi bộ lọc đếm riêng); video rác không gửi lên Kafka. 0 = tắt luật.
-YOUTUBE_MAX_CONSECUTIVE_JUNK = int(os.getenv("YOUTUBE_MAX_CONSECUTIVE_JUNK", "10"))
-META_CONCURRENCY = max(1, int(os.getenv("YOUTUBE_META_CONCURRENCY", "6")))
-COMMENTS_MAX = int(os.getenv("YOUTUBE_COMMENTS_MAX", "1000"))
-CHANNEL_MAX_VIDEOS = int(os.getenv("YOUTUBE_CHANNEL_MAX_VIDEOS", "200"))
 # Số bộ lọc tìm kiếm chạy cùng lúc trong một job từ khoá.
 PROXY_REFRESH_SECONDS = 60
 # Làn YouTube (consumer/queues.py): youtube_lanes (proxy_settings) worker đọc hai hàng đợi Redis này - tìm kiếm/kênh trước, bình luận sau.
@@ -81,26 +70,31 @@ SEARCH_QUEUE_KEY = "crawl_youtube:search"
 COMMENTS_QUEUE_KEY = "crawl_youtube:comments"
 # Danh sách đang chạy riêng theo từng instance (12/12/2026): trước đây mọi tiến trình dùng chung một khoá nên restart một tiến trình
 # trả nhầm job tiến trình khác đang chạy về hàng đợi (và LREM có thể gỡ nhầm mục của tiến trình khác).
-LEGACY_PROCESSING_KEY = "crawl_youtube:processing"
-PROCESSING_KEY = f"{LEGACY_PROCESSING_KEY}:{INSTANCE_ID}"
+PROCESSING_KEY_PREFIX = "crawl_youtube:processing"
+PROCESSING_KEY = f"{PROCESSING_KEY_PREFIX}:{INSTANCE_ID}"
 # Hai hàng chờ (tìm kiếm/kênh đi trước bình luận) dùng chung một khoá đang chạy.
 SEARCH_QUEUE = JobQueue(SEARCH_QUEUE_KEY, PROCESSING_KEY)
 COMMENTS_QUEUE = JobQueue(COMMENTS_QUEUE_KEY, PROCESSING_KEY)
 SEEN_POSTS_KEY = "youtube:seen_video_ids"
 # Như TikTok/Threads: video đã gửi được coi là mới lại sau TTL để view/like được cập nhật.
-SEEN_POSTS_TTL_SECONDS = int(os.getenv("YOUTUBE_SEEN_POSTS_TTL_SECONDS", str(24 * 3600)))
 SEEN_COMMENTS_KEY = "youtube:seen_comment_ids"
 SEEN_COMMENTS_TTL_SECONDS = 30 * 86400
 # Transcript chỉ lấy một lần mỗi video (nội dung không đổi); lỗi mạng / bị chặn thì xoá dấu để lần thấy sau lấy lại.
 TRANSCRIPT_DONE_KEY = "youtube:transcript_done"
 TRANSCRIPT_DONE_TTL_SECONDS = 180 * 86400
 # 16/11/2026: YouTube trả IpBlocked cho transcript qua proxy làn (#28 - cổng "xoay vòng" giữ nguyên IP), trong khi IP máy VPS
-# lấy được (thử 3/3). Thử proxy làn rồi tới IP máy; lối ra bị chặn nghỉ TRANSCRIPT_EXIT_REST_SECONDS; mọi lối ra đều bị chặn
+# lấy được (thử 3/3). Thử proxy làn rồi tới IP máy; lối ra bị chặn nghỉ youtube_transcript_exit_rest_seconds; mọi lối ra đều bị chặn
 # thì nghỉ lấy transcript (khoá Redis TRANSCRIPT_PAUSE_KEY) - video vẫn gửi, transcript lấy lần sau thấy video.
-TRANSCRIPT_EXIT_REST_SECONDS = int(os.getenv("YOUTUBE_TRANSCRIPT_EXIT_REST_SECONDS", "1800"))
 TRANSCRIPT_PAUSE_KEY = "youtube:transcript_paused"
-TRANSCRIPT_CONCURRENCY = max(1, int(os.getenv("YOUTUBE_TRANSCRIPT_CONCURRENCY", "2")))
-_transcript_exit_rest: dict[str, float] = {}
+# Lối ra transcript bị chặn nghỉ youtube_transcript_exit_rest_seconds (chỉ trong bộ nhớ tiến trình, không lưu Redis).
+_transcript_pool = ExitPool(
+    "youtube_transcript",
+    list,
+    strikes=lambda: 1,
+    cooldown_seconds=lambda: knob("youtube_transcript_exit_rest_seconds"),
+    cooldown_key="youtube:transcript_exit_cooldown:{key}",
+    persist=False,
+)
 
 
 async def fetch_transcript(video_id: str, lane: str | None, cache: RedisCache) -> dict[str, Any] | None:
@@ -115,19 +109,19 @@ async def fetch_transcript(video_id: str, lane: str | None, cache: RedisCache) -
     Returns:
         Bản ghi đã xử lý hoặc `None` khi không tạo được kết quả.
     """
-    now = time.monotonic()
-    exits = list(dict.fromkeys([lane, None]))
-    for exit_url in exits:
-        name = exit_url or "direct"
-        if _transcript_exit_rest.get(name, 0) > now:
+    for exit_url in dict.fromkeys([lane, None]):
+        exit_ = Exit(key=exit_url or "direct", url=exit_url)
+        if _transcript_pool.in_cooldown(cache, exit_):
             continue
         try:
             return await get_transcript(video_id, proxy=exit_url)
         except TranscriptBlocked:
-            _transcript_exit_rest[name] = now + TRANSCRIPT_EXIT_REST_SECONDS
+            _transcript_pool.cooldown(cache, exit_)
             logger.warning("youtube_transcript_exit_blocked", exit="proxy" if exit_url else "direct", video_id=video_id)
-    cache.set(TRANSCRIPT_PAUSE_KEY, 1, ttl_seconds=TRANSCRIPT_EXIT_REST_SECONDS)
-    logger.warning("youtube_transcripts_paused", minutes=TRANSCRIPT_EXIT_REST_SECONDS // 60, telegram=True)
+    cache.set(TRANSCRIPT_PAUSE_KEY, 1, ttl_seconds=knob("youtube_transcript_exit_rest_seconds"))
+    logger.warning(
+        "youtube_transcripts_paused", minutes=knob("youtube_transcript_exit_rest_seconds") // 60, telegram=True
+    )
     raise TranscriptBlocked("every exit blocked")
 
 
@@ -142,12 +136,19 @@ def _proxy_urls() -> list[str]:
     return _proxy_cache["urls"]
 
 
-_bad_proxies: dict[str, float] = {}
+def _list_proxy_exits() -> list[Exit]:
+    return [Exit(key=url, url=url) for url in _proxy_urls()]
 
 
-def cfg_proxy_rest_seconds() -> int:
-    """Đọc giá trị cấu hình `proxy_rest_seconds`."""
-    return int(get_setting("youtube_proxy_rest_seconds"))
+# Proxy từ chối kết nối / sai xác thực nghỉ youtube_proxy_rest_seconds; chỉ trong bộ nhớ tiến trình (mỗi tiến trình tự phát hiện).
+_proxy_pool = ExitPool(
+    "youtube",
+    _list_proxy_exits,
+    strikes=lambda: 1,
+    cooldown_seconds=lambda: knob("youtube_proxy_rest_seconds"),
+    cooldown_key="youtube:proxy_cooldown:{key}",
+    persist=False,
+)
 
 
 def mark_proxy_bad(url: str | None) -> None:
@@ -157,7 +158,7 @@ def mark_proxy_bad(url: str | None) -> None:
         url: Địa chỉ URL cần xử lý.
     """
     if url:
-        _bad_proxies[url] = time.monotonic() + cfg_proxy_rest_seconds()
+        _proxy_pool.cooldown(None, Exit(key=url, url=url))
 
 
 _proxy_checked: dict[str, float] = {}
@@ -188,9 +189,10 @@ async def lane_proxy() -> str | None:
 def _proxy() -> str | None:
     """Mỗi làn một proxy (làn N dùng proxy thứ N chia dư) để các làn không dồn vào một cổng khi có nhiều proxy. Mọi proxy
     đang nghỉ thì đi IP máy - YouTube không được đứng vì một proxy hỏng."""
-    now = time.monotonic()
-    urls = [url for url in _proxy_urls() if _bad_proxies.get(url, 0) <= now]
-    return urls[(worker_lane() or 0) % len(urls)] if urls else None
+    usable = _proxy_pool.available(None)
+    if not usable:
+        return None
+    return usable[(worker_lane() or 0) % len(usable)].url
 
 
 def current_proxy() -> str | None:
@@ -235,11 +237,12 @@ async def _publish_videos(
     fresh = [
         s
         for s in stubs
-        if s.get("video_id") and cache.add_if_new(f"{SEEN_POSTS_KEY}:{s['video_id']}", SEEN_POSTS_TTL_SECONDS)
+        if s.get("video_id")
+        and cache.add_if_new(f"{SEEN_POSTS_KEY}:{s['video_id']}", knob("youtube_seen_posts_ttl_seconds"))
     ]
     if not fresh:
         return 0
-    sem = asyncio.Semaphore(META_CONCURRENCY)
+    sem = asyncio.Semaphore(knob("youtube_meta_concurrency"))
     proxy = await lane_proxy()
 
     async def meta_of(stub: dict[str, Any]) -> dict[str, Any]:
@@ -259,7 +262,7 @@ async def _publish_videos(
             return meta
 
     want_transcripts = bool(get_setting("youtube_transcripts"))
-    transcript_sem = asyncio.Semaphore(TRANSCRIPT_CONCURRENCY)
+    transcript_sem = asyncio.Semaphore(knob("youtube_transcript_concurrency"))
 
     async def transcript_of(stub: dict[str, Any]) -> dict[str, Any] | None:
         video_id = stub["video_id"]
@@ -319,12 +322,10 @@ class ConsecutiveJunk:
     """Đếm video rác liên tiếp của MỘT nguồn tìm kiếm chữ. Rác = tiêu đề + đoạn mô tả không chứa từ khoá hay tên phim (đúng
     logic OffTopicGuard của Facebook/Threads, so khớp như keyword_match của ingest). Gặp video hợp lệ thì đếm lại từ 0."""
 
-    def __init__(
-        self, keyword: str, match_terms: str | list[str] | None, limit: int = YOUTUBE_MAX_CONSECUTIVE_JUNK
-    ) -> None:
+    def __init__(self, keyword: str, match_terms: str | list[str] | None, limit: int | None = None) -> None:
         """Khởi tạo `ConsecutiveJunk`."""
         self.guard = OffTopicGuard(keyword, match_terms)
-        self.limit = limit
+        self.limit = knob("youtube_max_consecutive_junk") if limit is None else limit
         self.streak = 0
         self.tripped = False
 
@@ -360,15 +361,15 @@ def search_sources(keyword: str, modes: list[str] | None, max_pages: int, proxy:
         mode: (
             lambda mode=mode: search_pages(keyword, filter_param=SEARCH_FILTERS[mode], max_pages=max_pages, proxy=proxy)
         )
-        for mode in (modes or SEARCH_MODES)
+        for mode in (modes or knob("youtube_search_modes"))
         if mode in SEARCH_FILTERS
     }
 
 
 async def run_youtube_search(request: dict[str, Any]) -> None:
     """Tìm YouTube theo từ khoá (hoặc hashtag) và gửi video mới lên `raw_posts`. Từ khoá thường chạy qua nhiều bộ lọc
-    (`SEARCH_MODES`), hashtag chạy qua 2 tab; tối đa `youtube_filter_concurrency` nguồn đồng thời; mỗi nguồn lật tới
-    `max_pages` trang và dừng sớm khi `SEEN_ONLY_PAGES` trang liền không có video mới. Một nguồn lỗi không dừng các nguồn
+    (`youtube_search_modes`), hashtag chạy qua 2 tab; tối đa `youtube_filter_concurrency` nguồn đồng thời; mỗi nguồn lật tới
+    `max_pages` trang và dừng sớm khi `youtube_seen_only_pages` trang liền không có video mới. Một nguồn lỗi không dừng các nguồn
     khác; mọi nguồn đều lỗi thì ném lỗi đầu tiên để job được xếp lại.
 
     Args:
@@ -412,7 +413,9 @@ async def run_youtube_search(request: dict[str, Any]) -> None:
                     if junk and junk.tripped:
                         logger.info("youtube_junk_stop", keyword=keyword, mode=name, page=page, limit=junk.limit)
                         break
-                    if (SEEN_ONLY_PAGES and seen_only >= SEEN_ONLY_PAGES) or _stopped(run_id):
+                    if (knob("youtube_seen_only_pages") and seen_only >= knob("youtube_seen_only_pages")) or _stopped(
+                        run_id
+                    ):
                         break
             finally:
                 stats[name] = {"pages": pages, "found": found, "new": new}
@@ -451,7 +454,7 @@ async def run_youtube_comments(request: dict[str, Any]) -> None:
     video_id = str(request.get("post_id") or "").strip()
     if not video_id:
         raise CrawlJobFailed("youtube comments request missing post_id")
-    limit = int(request.get("max_comments") or COMMENTS_MAX)
+    limit = int(request.get("max_comments") or knob("youtube_comments_max"))
     cache = RedisCache()
     job_key = crawl_job_key("youtube")
     cache.set(
@@ -517,7 +520,9 @@ async def run_youtube_channel(request: dict[str, Any]) -> None:
         handle = raw.rstrip("/").rsplit("/", 1)[-1].lstrip("@")
         channel_id = await resolve_channel_id_from_handle(handle)
     videos = await get_channel_videos(
-        channel_id, proxy=await lane_proxy(), max_results=int(request.get("max_videos") or CHANNEL_MAX_VIDEOS)
+        channel_id,
+        proxy=await lane_proxy(),
+        max_results=int(request.get("max_videos") or knob("youtube_channel_max_videos")),
     )
     stubs = [
         {

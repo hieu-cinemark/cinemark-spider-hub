@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
-import unicodedata
 import zlib
 from datetime import date
 from typing import Any
@@ -21,14 +19,15 @@ from social_crawler.consumer.common import (
     CrawlJobFailed,
     CrawlJobRetryable,
     CrawlJobSkipped,
-    TikTokSearchPaused,
     crawl_job_key,
     logger,
     raise_for_returncode,
 )
 from social_crawler.consumer.process import run_subprocess
 from social_crawler.consumer.sessions import ensure_facebook_session, ensure_threads_session
+from social_crawler.core.text import slug_ascii
 from social_crawler.core.vn_time import vn_today
+from social_crawler.db.knobs import knob
 from social_crawler.runtime import deep_cursor, lanes, search_budget
 
 DEFAULT_SWEEP_DAYS = 60  # khoảng 2 tháng
@@ -39,8 +38,7 @@ DEFAULT_SWEEP_DAYS = 60  # khoảng 2 tháng
 # khoản FB, mà bài cũ hơn ~1 tuần gần như đã cào hết - số liệu của bài cũ do lượt comment/chụp số liệu cập nhật.
 # 24/10/2026: 14 -> 4 ngày; dồn request sang từ khoá/nguồn mới thay vì lật lại bài cũ đã thấy.
 # 28/10/2026 (người vận hành chọn, đã bỏ hạn mức request): 0 = mọi lượt quét đủ DEFAULT_SWEEP_DAYS (16 cửa sổ). Cửa sổ cũ
-# đã thấy hết thì quy tắc FACEBOOK_NO_NEW_PAGES dừng từ khoá sớm, nên chi phí lượt sau thấp hơn lượt đầu nhiều.
-DAILY_SWEEP_DAYS = int(os.getenv("FACEBOOK_DAILY_SWEEP_DAYS", "0"))
+# đã thấy hết thì quy tắc facebook_no_new_pages dừng từ khoá sớm, nên chi phí lượt sau thấp hơn lượt đầu nhiều.
 
 
 FULL_SWEEP_EVERY_DAYS = 7
@@ -79,7 +77,7 @@ def _facebook_lane_args(request: dict[str, Any]) -> list[str]:
         # Quét theo cửa sổ ngày như trước khi tách lane (28/10/2026, người vận hành chọn): Facebook chỉ trả ~2 trang cho
         # một lần tìm không lọc ngày, còn mỗi cửa sổ ngày được tính riêng - mặc định mọi lượt đủ DEFAULT_SWEEP_DAYS ngày
         # (7 ngày gần nhất mỗi ngày một cửa sổ, phần cũ hơn 5-6 ngày một cửa sổ), xem _sweep_days_for. Mỗi cửa sổ
-        # tới max_pages của request (50/100 theo giai đoạn phim); cả từ khoá dừng sau FACEBOOK_NO_NEW_PAGES trang liên
+        # tới max_pages của request (50/100 theo giai đoạn phim); cả từ khoá dừng sau facebook_no_new_pages trang liên
         # tiếp không có bài mới. Không lọc "Bài viết gần đây" (chỉ trả vài trang rồi hết).
         return [*args, "-a", f"sweep_days={_sweep_days_for(request)}"]
     keyword_id = str(request.get("keyword_id") or "")
@@ -99,7 +97,7 @@ def _facebook_lane_args(request: dict[str, Any]) -> list[str]:
         "-a",
         f"sweep_days={(end - start).days + 1}",
         "-a",
-        f"sweep_window_days={deep_cursor.WINDOW_DAYS}",
+        f"sweep_window_days={knob('facebook_deep_window_days')}",
     ]
     if request.get("released_at"):
         args += ["-a", f"released_at={request['released_at']}"]
@@ -126,10 +124,11 @@ def _sweep_days_for(request: dict[str, Any]) -> int:
     if start_raw:
         return max((vn_today() - date.fromisoformat(start_raw)).days + 1, 1)
     keyword_id = str(request.get("keyword_id") or "")
-    if not keyword_id or DAILY_SWEEP_DAYS <= 0 or DAILY_SWEEP_DAYS >= DEFAULT_SWEEP_DAYS:
+    daily_sweep_days = knob("facebook_daily_sweep_days")
+    if not keyword_id or daily_sweep_days <= 0 or daily_sweep_days >= DEFAULT_SWEEP_DAYS:
         return DEFAULT_SWEEP_DAYS
     full_turn = (vn_today().toordinal() + zlib.crc32(keyword_id.encode())) % FULL_SWEEP_EVERY_DAYS == 0
-    return DEFAULT_SWEEP_DAYS if full_turn else DAILY_SWEEP_DAYS
+    return DEFAULT_SWEEP_DAYS if full_turn else daily_sweep_days
 
 
 def tiktok_hashtag_from_text(text: str) -> str:
@@ -138,8 +137,7 @@ def tiktok_hashtag_from_text(text: str) -> str:
     Args:
         text: Văn bản đầu vào.
     """
-    folded = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
-    return "".join(ch for ch in folded if ch.isascii() and ch.isalnum()).lower()
+    return slug_ascii(text)
 
 
 def _tiktok_runs(keyword: str, request: dict[str, Any]) -> list[tuple[str, list[str]]]:
@@ -168,13 +166,10 @@ async def _run_tiktok_variants(runs: list[tuple[str, list[str]]], *, run_id: str
     sẽ hỏng); lỗi gửi Kafka (retryable) thì báo cho cả job thử lại - video đã gửi được bỏ qua ở lần sau. Lỗi hết thì báo lỗi."""
     failures: list[Exception] = []
     retry: CrawlJobRetryable | None = None
-    paused: list[str] = []
     for label, spider_args in runs:
         returncode = await run_subprocess(spider_args, run_id=run_id, platform="tiktok")
         try:
             raise_for_returncode(returncode, f"tiktok crawl keyword={keyword} {label}")
-        except TikTokSearchPaused:
-            paused.append(label)
         except CrawlJobRetryable as exc:
             retry = exc
         except CrawlJobFailed as exc:
@@ -182,16 +177,13 @@ async def _run_tiktok_variants(runs: list[tuple[str, list[str]]], *, run_id: str
             logger.warning("tiktok_variant_failed", keyword=keyword, variant=label, returncode=returncode)
     if retry is not None:
         raise retry
-    if failures and len(failures) + len(paused) == len(runs):
+    if failures and len(failures) == len(runs):
         raise failures[0]
-    if paused and len(paused) == len(runs):
-        raise TikTokSearchPaused(f"tiktok crawl keyword={keyword}: search paused")
     logger.info(
         "tiktok_variants_finished",
         keyword=keyword,
         variants=[label for label, _ in runs],
         failed=len(failures),
-        paused=len(paused),
     )
 
 

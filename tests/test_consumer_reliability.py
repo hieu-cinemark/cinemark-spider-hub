@@ -12,7 +12,7 @@ from typing import ClassVar
 import pytest
 
 from social_crawler.consumer import common, dispatch, gates, loop, process, queues
-from social_crawler.runtime import pool, task_queue
+from social_crawler.runtime import pool, task_state
 from tests.test_priority_lane import FakeCache, _setup, processing_key
 
 
@@ -279,7 +279,7 @@ def _dispatch_setup(monkeypatch):
         runs.append(request["run_id"])
 
     monkeypatch.setattr(dispatch, "RedisCache", _StopCache)
-    monkeypatch.setattr(task_queue, "RedisCache", _StopCache)
+    monkeypatch.setattr(task_state, "RedisCache", _StopCache)
     monkeypatch.setattr(process, "RedisCache", _StopCache)
     monkeypatch.setattr(dispatch, "start_task", lambda request: None)
     monkeypatch.setattr(dispatch, "finish_task", lambda request, status, error=None: finished.append(status))
@@ -300,13 +300,13 @@ def test_search_published_before_stop_is_skipped_after_drain_cleared(monkeypatch
 
 def test_cutoff_falls_back_to_drain_value_and_ignores_plain_flag(monkeypatch):
     _dispatch_setup(monkeypatch)
-    assert task_queue.stopped_at("threads") is None
+    assert task_state.stopped_at("threads") is None
     _StopCache.store["platform_drain:threads"] = 1
-    assert task_queue.stopped_at("threads") is None
+    assert task_state.stopped_at("threads") is None
     _StopCache.store["platform_drain:threads"] = 2000.0
-    assert task_queue.stopped_at("threads") == 2000.0
+    assert task_state.stopped_at("threads") == 2000.0
     _StopCache.store["platform_stop_cutoff:threads"] = 3000.0
-    assert task_queue.stopped_at("threads") == 3000.0
+    assert task_state.stopped_at("threads") == 3000.0
 
 
 def test_refresh_token_not_blocked_by_cutoff(monkeypatch):
@@ -333,10 +333,10 @@ def test_finish_task_reports_comment_completion(monkeypatch):
         def lpush_capped(self, key, value, cap):
             pushed.setdefault(key, []).append(value)
 
-    monkeypatch.setattr(task_queue, "RedisCache", Cache)
-    task_queue.finish_task({"platform": "tiktok", "type": "comments", "post_id": "p1", "run_id": "r"}, "skipped")
-    task_queue.finish_task({"platform": "tiktok", "keyword": "k", "run_id": "s"}, "done")
-    completions = pushed[task_queue.COMMENT_COMPLETIONS_KEY]
+    monkeypatch.setattr(task_state, "RedisCache", Cache)
+    task_state.finish_task({"platform": "tiktok", "type": "comments", "post_id": "p1", "run_id": "r"}, "skipped")
+    task_state.finish_task({"platform": "tiktok", "keyword": "k", "run_id": "s"}, "done")
+    completions = pushed[task_state.COMMENT_COMPLETIONS_KEY]
     assert [(c["post_id"], c["status"]) for c in completions] == [("p1", "skipped")]
 
 

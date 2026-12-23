@@ -1,6 +1,6 @@
 # social_crawler/spiders/tiktok/features/search
 
-Kế thừa spider hashtag, đổi endpoint sang `/api/search/general/full/`. Nghỉ khi IP bị phạt (`../../search_pause.py`).
+Kế thừa spider hashtag, đổi endpoint sang `/api/search/general/full/`.
 
 ## Các file
 

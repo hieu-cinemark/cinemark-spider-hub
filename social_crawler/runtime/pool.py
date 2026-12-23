@@ -119,16 +119,6 @@ def abort_spider_for_network_error(exc: BaseException) -> None:
     sys.exit(1)
 
 
-def account_pinned_proxy_usable(platform: str, account_key: str) -> bool:
-    """Không còn ghim proxy (13/11/2026): tài khoản luôn chạy được nếu nền tảng có proxy - giữ hàm cho chỗ gọi cũ.
-
-    Args:
-        platform: Nền tảng có dữ liệu cần xử lý.
-        account_key: Khoá nhận diện tài khoản.
-    """
-    return True
-
-
 def acquire_account(platform: str) -> Account | None:
     """Tài khoản khoẻ nhất hiện có của nền tảng - dùng lâu nhất chưa dùng lại trong các dòng
     đang bật, không cooldown, không bị checkpoint (xem db.claim_account). None nghĩa là hiện

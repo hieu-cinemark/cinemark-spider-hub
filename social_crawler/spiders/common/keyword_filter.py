@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
+
+from social_crawler.core.text import fold_text
 
 # Trang có ít nhất chừng này bài mới xét tỉ lệ (trang quá ít bài thì tỉ lệ không nói lên gì).
 MIN_PAGE_POSTS = 5
@@ -28,10 +29,8 @@ OFF_TOPIC_PAGE_STREAK = 2
 
 
 def fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFD", text)
-    without_marks = "".join(c for c in decomposed if not unicodedata.combining(c))
-    without_dd = without_marks.replace("đ", "d").replace("Đ", "D")
-    return re.sub(r"\s+", "", without_dd.lower())
+    """Bỏ dấu, chữ thường, bỏ mọi khoảng trắng (so khớp từ khoá không phân biệt cách viết)."""
+    return re.sub(r"\s+", "", fold_text(text))
 
 
 def _alnum(text: str) -> str:

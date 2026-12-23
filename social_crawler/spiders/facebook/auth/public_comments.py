@@ -22,6 +22,7 @@ from social_crawler.constants.facebook import GRAPHQL_URL
 from social_crawler.core.fingerprint import CURL_CFFI_IMPERSONATE_TARGET
 from social_crawler.core.vn_time import vn_day_key
 from social_crawler.db.proxy_settings import SettingsUnavailable, get_setting
+from social_crawler.runtime.exit_pool import Exit, ExitPool
 from social_crawler.spiders.common.comet_parse import parse_graphql_response
 from social_crawler.spiders.facebook.auth.http_refresh import public_proxy
 
@@ -235,6 +236,19 @@ def parse_page(text, kind):
 PUBLIC_COMMENTS_QUEUE_KEY = "crawl_public_comments:facebook"
 MAX_PUBLIC_COMMENT_WORKERS = 8
 
+# Mỗi worker ghim MỘT proxy nên không chọn lối ra, chỉ dùng pool để đặt/đọc cooldown (khoá giữ nguyên tên cũ).
+_pool = ExitPool(
+    "public_comments",
+    list,
+    strikes=lambda: 1,
+    cooldown_seconds=lambda: 1800,
+    cooldown_key="facebook:public_comments:proxy:{key}:cooldown",
+)
+
+
+def _exit(proxy_id: int) -> Exit:
+    return Exit(key=str(proxy_id))
+
 
 def public_comment_proxy_ids() -> list[int]:
     """Id các proxy chạy song song cho bình luận công khai, theo thứ tự trong setting; [] = chế độ một proxy cũ (hoặc
@@ -265,7 +279,7 @@ def queue_hold_reason(cache=None, proxy_id=None) -> str | None:
         return "proxy_unavailable"
     cache = cache or RedisCache()
     scope = f"facebook:public_comments:proxy:{proxy_id}"
-    if cache.get(f"{scope}:cooldown"):
+    if _pool.in_cooldown(cache, _exit(proxy_id)):
         return "cooldown"
     day = vn_day_key()
     if int(cache.get(f"{scope}:requests:{day}") or 0) >= int(get_setting("public_comments_daily_cap")):
@@ -327,7 +341,7 @@ class PublicCommentsClient:
         try:
             if public_proxy(self.proxy_id) != self.proxy_url:
                 raise PublicAccessUnavailable("Public proxy configuration changed during the crawl")
-            if self.cache.get(f"{scope}:cooldown"):
+            if _pool.in_cooldown(self.cache, _exit(self.proxy_id)):
                 raise PublicAccessUnavailable("Public proxy is in cooldown; no proxy rotation or account fallback")
             if self.requests >= self.max_requests:
                 raise PublicCommentsError("Public job request budget exhausted before completion")
@@ -346,7 +360,7 @@ class PublicCommentsClient:
             except requests.RequestException, cffi_requests.RequestsError:
                 raise PublicTemporaryError("Public request network failure; no account was used") from None
             if response.status_code in (403, 429):
-                self.cache.set(f"{scope}:cooldown", 1, ttl_seconds=1800)
+                _pool.cooldown(self.cache, _exit(self.proxy_id), ttl_seconds=1800)
                 raise PublicAccessUnavailable(f"Public access blocked (HTTP {response.status_code})")
             if response.status_code in (500, 502, 503, 504):
                 raise PublicTemporaryError(f"Public server temporarily unavailable (HTTP {response.status_code})")
@@ -401,11 +415,11 @@ class PublicCommentsClient:
                 result = parse_page(self._post(kind, body), kind)
             except PublicRateLimited:
                 # Như HTTP 403/429: nghỉ 30 phút để worker giữ hàng đợi thay vì làm lỗi từng job.
-                self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=1800)
+                _pool.cooldown(self.cache, _exit(self.proxy_id), ttl_seconds=1800)
                 raise
             except PublicTemporaryError:
                 if attempt >= 2:
-                    self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=300)
+                    _pool.cooldown(self.cache, _exit(self.proxy_id), ttl_seconds=300)
                     raise
                 time.sleep(3 * (attempt + 1))
                 continue
@@ -421,7 +435,7 @@ class PublicCommentsClient:
                     ttl_seconds=86400,
                 )
                 # Mọi job sau cũng sẽ lỗi y vậy cho tới khi sửa query.
-                self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=1800)
+                _pool.cooldown(self.cache, _exit(self.proxy_id), ttl_seconds=1800)
                 raise
             if result is not None:
                 self.cache.set(
@@ -432,7 +446,7 @@ class PublicCommentsClient:
                 return result
             if attempt < 2:
                 time.sleep(3 * (attempt + 1))
-        self.cache.set(f"facebook:public_comments:proxy:{self.proxy_id}:cooldown", 1, ttl_seconds=300)
+        _pool.cooldown(self.cache, _exit(self.proxy_id), ttl_seconds=300)
         raise PublicCommentsError("Public pagination repeatedly returned 1675012; crawl is incomplete")
 
     def comments(self, post_id, cursor=None, post_url=None):

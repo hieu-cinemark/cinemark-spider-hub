@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from social_crawler.spiders.youtube._compat import Logger
+from social_crawler.core.logger import get_logger
 from social_crawler.spiders.youtube.config import (
     CLIENT_GL,
     CLIENT_HL,
@@ -20,7 +20,7 @@ from social_crawler.spiders.youtube.config import (
     YOUTUBE_KEY_TTL,
 )
 
-logger = Logger.get(__name__)
+logger = get_logger(__name__)
 
 _api_key_cache: dict = {"value": INNERTUBE_API_KEY, "expires": float("inf") if INNERTUBE_API_KEY else 0.0}
 _key_lock = asyncio.Lock()

@@ -215,15 +215,14 @@ def test_account_run_rest_survives_jobs_and_resumes_same_work(monkeypatch, reaso
         clock[0] += seconds
 
     monkeypatch.setattr(runs.time, "sleep", sleep)
-    cache, lease, resume = Cache(), Mock(), Mock()
-    runs.reserve("account", cache, lease, resume)
-    runs.reserve("account", cache, lease, resume)
+    cache, lease = Cache(), Mock()
+    runs.reserve("account", cache, lease)
+    runs.reserve("account", cache, lease)
     if reason == "duration":
         state = cache.get(runs.KEY.format(account="account"))
         cache.set(runs.KEY.format(account="account"), {**state, "started_at": 300})
-    runs.reserve("account", cache, lease, resume)
+    runs.reserve("account", cache, lease)
     assert sum(sleeps) == 60
-    resume.assert_called_once()
     assert cache.get(runs.KEY.format(account="account"))["used"] == 1
     assert lease.call_count >= 5
 
@@ -232,9 +231,7 @@ def test_lost_lease_during_run_rest_never_reserves_next_request(monkeypatch):
     cfg("fb_run_max_requests", 1)
     cfg("fb_run_rest_seconds", 60)
     cache = Cache()
-    runs.reserve("account", cache, Mock(), Mock())
-    resume = Mock()
+    runs.reserve("account", cache, Mock())
     with pytest.raises(RuntimeError, match="lease lost"):
-        runs.reserve("account", cache, Mock(side_effect=RuntimeError("lease lost")), resume)
-    resume.assert_not_called()
+        runs.reserve("account", cache, Mock(side_effect=RuntimeError("lease lost")))
     assert cache.get(runs.KEY.format(account="account"))["used"] == 1

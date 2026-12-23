@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from enum import StrEnum
 
 GRAPHQL_URL = "https://www.facebook.com/api/graphql/"
@@ -82,7 +81,7 @@ SEEN_POSTS_TTL_SECONDS = 7 * 24 * 3600
 # 28/10/2026 (người vận hành chọn): đây là mốc DUY NHẤT - chuỗi tính cho cả từ khoá qua mọi khoảng ngày và tab Video,
 # trang toàn bài đã thấy cũng tính (trước đó có thêm các mốc riêng 10/4/3 trang cho trang toàn bài đã thấy - đã bỏ).
 # 20 -> 10 (28/10/2026, người vận hành chọn; cùng lúc mọi job tới 100 trang - không còn giới hạn 2 trang của lượt bài mới).
-MAX_CONSECUTIVE_EMPTY_NEW_PAGES = int(os.getenv("FACEBOOK_NO_NEW_PAGES", "10"))
+# Mốc này (facebook_no_new_pages trong proxy_settings, mặc định 10) đọc lúc spider chạy: db/knobs.py.
 # Lượt quét theo khoảng ngày: chừng này ngày gần nhất mỗi ngày một khoảng riêng (mỗi khoảng là một tập kết quả riêng của
 # Facebook - từ khoá đông bài chạm trần kết quả nếu gộp nhiều ngày), phần cũ hơn vẫn gộp theo auto_window_days.
 SWEEP_DAILY_RECENT_DAYS = 7
@@ -114,11 +113,8 @@ RETRY_BACKOFF_JITTER_SECONDS = 1.0
 # gần như không đổi: hạn mức request/ngày (services/search_budget.py) mới là giới hạn, chậm hơn chỉ rải đều trong ngày.
 # 28/10/2026: nới lại một chút để nhanh hơn (người vận hành chọn; nghỉ giữa các job 30-90s giữ nguyên): 5-10s, 5% nghỉ
 # thêm 15-40s.
-MIN_REQUEST_INTERVAL_SECONDS = float(os.getenv("FACEBOOK_MIN_REQUEST_INTERVAL", "5"))
-REQUEST_INTERVAL_JITTER_SECONDS = float(os.getenv("FACEBOOK_REQUEST_JITTER", "5"))
-LONG_PAUSE_CHANCE = float(os.getenv("FACEBOOK_LONG_PAUSE_CHANCE", "0.05"))
-LONG_PAUSE_MIN_SECONDS = float(os.getenv("FACEBOOK_LONG_PAUSE_MIN", "15"))
-LONG_PAUSE_MAX_SECONDS = float(os.getenv("FACEBOOK_LONG_PAUSE_MAX", "40"))
+# Giá trị hiện hành đọc từ proxy_settings (db/knobs.py: facebook_request_interval_seconds, facebook_request_jitter_seconds,
+# facebook_long_pause_chance/min/max_seconds), nạp lúc FacebookGraphQLClient khởi tạo; mặc định nằm ở bảng KNOBS.
 # Mức sàn lưu trong Redis nằm trên MIN_REQUEST_INTERVAL_SECONDS, tăng lên khi
 # _post_with_retry gặp 429/5xx/mạng căng thẳng và giảm dần lại khi response sạch (xem
 # CometGraphQLClient._adjust_interval) - một khoảng cách cố định không chậm lại khi lượt

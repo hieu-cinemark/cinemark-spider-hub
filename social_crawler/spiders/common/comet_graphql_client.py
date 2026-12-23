@@ -172,6 +172,9 @@ class CometGraphQLClient(ThrottleMixin):
     # BarcelonaPostPageStrongIdDirectRepliesRefetchQuery thật bắt được).
     COMMENTS_ID_KEY = "id"
 
+    def _load_pacing(self) -> None:
+        """Lớp con nạp giãn cách request từ proxy_settings; mặc định giữ giá trị của lớp."""
+
     def __init__(self, redis_cache: RedisCache | None = None, account: str | None = None):
         """Khởi tạo `CometGraphQLClient`.
 
@@ -179,6 +182,7 @@ class CometGraphQLClient(ThrottleMixin):
             redis_cache: Client dùng để đọc và ghi bộ nhớ đệm Redis (mặc định `None`).
             account: Tài khoản dùng cho thao tác (mặc định `None`).
         """
+        self._load_pacing()
         self._redis = redis_cache or RedisCache()
         # Mặc định là tài khoản mà bootstrap.py vừa đăng nhập (lại) gần nhất - xem
         # ACTIVE_ACCOUNT_REDIS_KEY - để việc xoay vòng qua platform_accounts trong các lần chạy

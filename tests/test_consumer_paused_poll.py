@@ -94,3 +94,42 @@ def test_quiet_hours_wait_does_not_drop_messages(monkeypatch):
     # Không message nào bị nuốt: hoặc chưa đọc (đã pause), hoặc đã seek về.
     assert all(offset == 12 for _p, offset in consumer.seeks)
     assert consumer.resumed == {"p0", "p1"}  # hết giờ yên lặng thì mở lại cả partition mới nhận
+
+
+def test_run_worker_loop_waits_when_slot_inactive_and_survives_errors(monkeypatch):
+    """Worker ngoài số đang bật không chạy; lỗi của run_one không làm vòng lặp thoát."""
+    import asyncio
+
+    from social_crawler.consumer import queues
+
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(queues.asyncio, "sleep", fake_sleep)
+    calls = []
+
+    async def run_one():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("redis down")
+        return False
+
+    async def scenario():
+        # slot 2 >= 1 worker đang bật: không bao giờ gọi run_one
+        try:
+            await queues.run_worker_loop("test", 2, lambda: 1, run_one, 7)
+        except asyncio.CancelledError:
+            pass
+        assert calls == []
+        sleeps.clear()
+        try:
+            await queues.run_worker_loop("test", 0, lambda: 1, run_one, 7)
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+    assert len(calls) == 3 and sleeps == [7, 7, 7]

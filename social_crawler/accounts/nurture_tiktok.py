@@ -15,6 +15,8 @@ from social_crawler.db.accounts import (
     update_account_cookie,
 )
 from social_crawler.runtime import pool
+from social_crawler.spiders.common.session_state import cookie_map as tiktok_cookie_map
+from social_crawler.spiders.common.session_state import to_cookie_header as tiktok_to_cookie_header
 from social_crawler.spiders.facebook.auth.browser_interaction import (
     human_wait,
     launch_chromium,
@@ -27,8 +29,6 @@ from social_crawler.spiders.tiktok.auth.cookies import (
 from social_crawler.spiders.tiktok.auth.cookies import (
     build_storage_state_from_cookies as tiktok_state_from_cookies,
 )
-from social_crawler.spiders.tiktok.auth.cookies import cookie_map as tiktok_cookie_map
-from social_crawler.spiders.tiktok.auth.cookies import to_cookie_header as tiktok_to_cookie_header
 
 logger = get_logger(__name__)
 

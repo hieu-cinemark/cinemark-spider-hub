@@ -1,10 +1,10 @@
 # deploy
 
-Hai phần: `systemd/` (service consumer) và `login-display/` (nginx cho màn hình đăng nhập từ xa).
+Hai phần: `systemd/` (service consumer) và `nginx/` (nginx phía trước dashboard và cinemark-api).
 
 ## Thư mục con
 
 | Thư mục | Nội dung |
 |---|---|
-| [`login-display/`](login-display/README.md) | Nginx cho màn hình đăng nhập từ xa |
+| [`nginx/`](nginx/README.md) | Nginx phía trước dashboard + API |
 | [`systemd/`](systemd/README.md) | Service systemd của consumer |

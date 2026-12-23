@@ -1,4 +1,4 @@
-"""Helper hàng đợi thu thập ở phía consumer - cùng các key Redis mà
+"""Trạng thái task thu thập ở phía consumer (đổi tên từ task_queue.py để khỏi nhầm với job_queue.py) - cùng các key Redis mà
 cinemark-api/app/services/task_queue.py ghi khi một message crawl_requests được publish."""
 
 from __future__ import annotations

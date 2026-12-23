@@ -24,12 +24,13 @@ from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.threads import SEEN_POSTS_KEY, SEEN_POSTS_TTL_SECONDS
 from social_crawler.consumer.common import CrawlJobFailed, CrawlJobRetryable, logger
 from social_crawler.consumer.process import cancel_requested
+from social_crawler.db.knobs import knob
 from social_crawler.db.proxies import list_public_page_proxies
 from social_crawler.db.proxy_settings import get_setting
 from social_crawler.runtime import lane_budget
+from social_crawler.runtime.exit_pool import Exit, ExitPool, proxy_exit
 from social_crawler.runtime.job_queue import JobQueue
-from social_crawler.runtime.pool import build_proxy_url
-from social_crawler.runtime.task_queue import is_platform_draining
+from social_crawler.runtime.task_state import is_platform_draining
 from social_crawler.spiders.threads.public.channel import fetch_channel, handle_from_url
 
 QUEUE_KEY = "crawl_public_pages:threads"
@@ -46,32 +47,7 @@ def active_workers() -> int:
     )
 
 
-def cfg_since_days() -> int:
-    """Đọc giá trị cấu hình `since_days`."""
-    return int(get_setting("threads_channel_since_days"))
-
-
-def cfg_max_pages() -> int:
-    """Đọc giá trị cấu hình `max_pages`."""
-    return int(get_setting("threads_channel_max_pages"))
-
-
-def cfg_request_interval() -> float:
-    """Đọc giá trị cấu hình `request_interval`."""
-    return float(get_setting("threads_channel_request_interval"))
-
-
-def cfg_cooldown_minutes() -> int:
-    """Đọc giá trị cấu hình `cooldown_minutes`."""
-    return int(get_setting("threads_channel_cooldown_minutes"))
-
-
-def cfg_rotating_retries() -> int:
-    """Đọc giá trị cấu hình `rotating_retries`."""
-    return int(get_setting("threads_channel_rotating_retries"))
-
-
-COOLDOWN_KEY_TMPL = "threads:channel:cooldown:{exit}"
+COOLDOWN_KEY_TMPL = "threads:channel:cooldown:{key}"
 PROFILE_KEY_TMPL = "threads:channel_profile:{handle}"
 PROFILE_TTL_SECONDS = 30 * 86400
 # cinemark-api đọc để giãn lịch kênh không có bài mới (quiet_runs) và thu hẹp khoảng ngày lần sau.
@@ -88,34 +64,33 @@ class ThreadsChannelExitUnavailable(RuntimeError):
     """Mọi lối ra đang nghỉ: để job nằm lại hàng đợi."""
 
 
-def _exits() -> list[tuple[str, str | None, bool]]:
-    """[(tên lối ra, proxy url hoặc None, xoay IP mỗi request)]: mọi proxy nền tảng "public" không gán tài khoản (dùng chung
-    với đọc page Facebook); không có proxy nào thì đi thẳng IP máy (Threads chặn IP datacenter khi không đăng nhập - nên gán
-    proxy)."""
-    rows = list_public_page_proxies()
-    return [(f"proxy{p['id']}", build_proxy_url(p), p.get("ip_type") == "rotating") for p in rows] or [
-        ("direct", None, False)
-    ]
+def _list_exits() -> list[Exit]:
+    """Mọi proxy nền tảng "public" không gán tài khoản (dùng chung với đọc page Facebook); không có proxy nào thì đi thẳng
+    IP máy (Threads chặn IP datacenter khi không đăng nhập - nên gán proxy)."""
+    exits = [proxy_exit(p, prefix="proxy") for p in list_public_page_proxies()]
+    return exits or [Exit(key="direct")]
 
 
-def pick_exit(cache: RedisCache) -> tuple[str, str | None, bool] | None:
-    """Chọn `exit`.
+# Bị chặn là nghỉ ngay (không đếm lần), nên không có strikes_key.
+_pool = ExitPool(
+    "threads_channel",
+    _list_exits,
+    strikes=lambda: 1,
+    cooldown_seconds=lambda: knob("threads_channel_cooldown_minutes") * 60,
+    cooldown_key=COOLDOWN_KEY_TMPL,
+)
+
+
+def pick_exit(cache: RedisCache) -> Exit | None:
+    """Chọn lối ra theo vòng, bỏ lối ra đang nghỉ.
 
     Args:
         cache: Bộ nhớ đệm dùng cho thao tác.
 
     Returns:
-        Bộ giá trị kết quả hoặc `None` khi không tạo được kết quả.
+        Lối ra được chọn hoặc `None` khi mọi lối ra đang nghỉ.
     """
-    exits = _exits()
-    if not exits:
-        return None
-    start = next(_rotation)
-    for i in range(len(exits)):
-        name, url, rotating = exits[(start + i) % len(exits)]
-        if not cache.get(COOLDOWN_KEY_TMPL.format(exit=name)):
-            return name, url, rotating
-    return None
+    return _pool.pick(cache, start=next(_rotation))
 
 
 async def _publish(
@@ -167,8 +142,8 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
     if not handle:
         raise CrawlJobFailed(f"threads_channel request has no valid handle: {url!r}")
     try:
-        since_days = int(request.get("since_days", cfg_since_days()))
-        max_pages = int(request.get("max_pages", cfg_max_pages()))
+        since_days = int(request.get("since_days", knob("threads_channel_since_days")))
+        max_pages = int(request.get("max_pages", knob("threads_channel_max_pages")))
         if since_days <= 0 or max_pages < 0:
             raise ValueError
     except TypeError, ValueError:
@@ -204,15 +179,15 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
             chosen = await asyncio.to_thread(pick_exit, cache)
             if chosen is None:
                 raise ThreadsChannelExitUnavailable("no Threads channel exit available")
-            exit_name, proxy_url, rotating = chosen
-            for attempt in range(1 + (cfg_rotating_retries() if rotating else 0)):
+            exit_name, proxy_url, rotating = chosen.key, chosen.url, chosen.rotating
+            for attempt in range(1 + (knob("threads_channel_rotating_retries") if rotating else 0)):
                 result = await asyncio.to_thread(
                     fetch_channel,
                     handle,
                     proxy_url,
                     since_ts=int(time.time()) - since_days * 86400,
                     max_pages=max_pages,
-                    request_interval=cfg_request_interval(),
+                    request_interval=knob("threads_channel_request_interval"),
                     on_batch=on_batch,
                     should_stop=lambda: is_platform_draining("threads") or cancel_requested(run_id=run_id),
                 )
@@ -222,7 +197,7 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
                 logger.info("threads_channel_rotating_retry", exit=exit_name, attempt=attempt + 1, error=result.error)
             if not (result.status == "blocked" and not result.pages):
                 break
-            cache.set(COOLDOWN_KEY_TMPL.format(exit=exit_name), 1, ttl_seconds=cfg_cooldown_minutes() * 60)
+            _pool.cooldown(cache, chosen)
             logger.warning("threads_channel_exit_blocked", exit=exit_name, error=result.error, telegram=True)
     finally:
         await kafka.stop()
@@ -256,7 +231,7 @@ async def run_threads_channel(request: dict[str, Any], *, slot: int = 0) -> None
     )
     if result.status == "blocked":
         if result.pages:
-            cache.set(COOLDOWN_KEY_TMPL.format(exit=exit_name), 1, ttl_seconds=cfg_cooldown_minutes() * 60)
+            _pool.cooldown(cache, chosen)
             logger.warning("threads_channel_exit_blocked", exit=exit_name, error=result.error, telegram=True)
         else:
             raise ThreadsChannelExitUnavailable(result.error or "blocked")

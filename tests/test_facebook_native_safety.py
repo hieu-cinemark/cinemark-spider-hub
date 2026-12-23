@@ -1,5 +1,3 @@
-from social_crawler.accounts import nurture_support
-
 """Danh tính Facebook gốc, kiểm tra sức khoẻ thụ động và kiểm soát request đóng khi lỗi.
 
 Ở đây không dùng tài khoản, request Facebook, trình duyệt thật hay Redis thật.
@@ -247,31 +245,3 @@ def test_imported_cookie_invalidates_old_identity_instead_of_reusing_it(monkeypa
     assert cache.get(key) is None
     assert cache.get(identity.IDENTITY_KEY.format(account="test")) is None
     assert cache.get(fb.STATE_REDIS_KEY_TMPL.format(account="test"))["cookies"]
-
-
-def test_removed_facebook_nurture_does_not_open_browser_or_penalize_proxy(monkeypatch):
-    from social_crawler.accounts import nurture
-
-    browser = SimpleNamespace(close=Mock())
-    monkeypatch.setattr(nurture_support, "load_state", lambda *a: {"cookies": [{"name": "c_user", "value": "1"}]})
-    monkeypatch.setattr(
-        nurture_support, "proxy_for", lambda *a: ({"server": "http://proxy"}, {"id": 1, "url": "proxy"})
-    )
-    monkeypatch.setattr(nurture, "launch_chromium", lambda *a, **kw: browser)
-    monkeypatch.setattr(nurture, "new_context", Mock(side_effect=identity.BrowserIdentityError("different runtime")))
-    release = Mock()
-    monkeypatch.setattr(nurture.pool, "release_proxy", release)
-    monkeypatch.setattr(nurture.proxy_lease, "release", Mock())
-    result = nurture.nurture_one(
-        None,
-        platform="facebook",
-        account={"email": "test", "id": "1"},
-        redis_cache=Cache(),
-        headless=True,
-        min_scrolls=1,
-        max_scrolls=1,
-        visits=0,
-    )
-    assert result == "skipped"
-    release.assert_not_called()
-    browser.close.assert_not_called()

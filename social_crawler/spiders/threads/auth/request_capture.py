@@ -18,11 +18,10 @@ facebook.auth.request_capture - không cần lặp lại ở đây.
 
 from __future__ import annotations
 
-import time
-
 from patchright.sync_api import Request
 
 from social_crawler.core.logger import get_logger
+from social_crawler.spiders.common.session_state import capture_requests
 
 logger = get_logger(__name__)
 
@@ -44,21 +43,13 @@ def capture_graphql_requests(page, trigger, timeout_s: float = 25.0) -> list[Req
     """Chạy `trigger(page)` và thu mọi request GraphQL (có doc_id) bắt được trong vòng
     `timeout_s` giây - không gắn với tên query cụ thể nào vì Threads đổi tên chúng thường
     xuyên, và POST tới nhiều hơn một đường dẫn endpoint (xem docstring module)."""
-    captured: list[Request] = []
 
-    def on_request(request: Request) -> None:
+    def is_graphql(request: Request) -> bool:
         if request.method != "POST" or not any(marker in request.url for marker in THREADS_GRAPHQL_URL_MARKERS):
-            return
-        if "doc_id=" in (request.post_data or ""):
-            captured.append(request)
+            return False
+        return "doc_id=" in (request.post_data or "")
 
-    page.on("request", on_request)
-    trigger(page)
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        page.wait_for_timeout(250)
-    page.remove_listener("request", on_request)
-    return captured
+    return capture_requests(page, trigger, is_graphql, timeout_s)
 
 
 def pick_initial_request(named: list[tuple[Request, str]]) -> Request:

@@ -11,6 +11,7 @@ import time
 import redis
 
 from social_crawler.core.logger import get_logger
+from social_crawler.db.knobs import knob
 
 logger = get_logger(__name__)
 
@@ -92,9 +93,7 @@ class ThrottleMixin:
         last_key = f"{self.PLATFORM}:last_request_at:{self._account}"
         try:
             shared_last = float(self._redis.get(last_key) or 0) or None
-        except (TypeError, ValueError, redis.RedisError) as exc:
-            if self.PLATFORM == "facebook":
-                raise NetworkError("Facebook throttle state unavailable; no request sent") from exc
+        except TypeError, ValueError, redis.RedisError:
             shared_last = None
         if shared_last and (self._last_request_at is None or shared_last > self._last_request_at):
             self._last_request_at = shared_last
@@ -112,9 +111,8 @@ class ThrottleMixin:
         self._last_request_at = time.time()
         try:
             self._redis.set(last_key, self._last_request_at, ttl_seconds=3600)
-        except redis.RedisError as exc:
-            if self.PLATFORM == "facebook":
-                raise NetworkError("Facebook throttle state could not be saved; no request sent") from exc
+        except redis.RedisError:
+            pass  # không ghi được mốc request thì lần sau chỉ giãn cách theo bộ nhớ tiến trình
 
     def _mark_request_finished(self) -> None:
         """Chia sẻ mốc xong response với job sau, kể cả khi lỗi mạng."""
@@ -183,7 +181,7 @@ class ThrottleMixin:
         from social_crawler.runtime import search_budget
 
         if self.PLATFORM == "threads":
-            if search_budget.cfg_threads_hourly_cap() <= 0:
+            if knob("threads_hourly_request_cap") <= 0:
                 return
             try:
                 hour = search_budget.count_hour_request("threads", self._account, self._redis)
@@ -198,11 +196,11 @@ class ThrottleMixin:
         try:
             from social_crawler.runtime import facebook_run_budget
 
-            facebook_run_budget.reserve(self._account, self._redis, self._ensure_lease, self._verify_proxy_after_rest)
+            facebook_run_budget.reserve(self._account, self._redis, self._ensure_lease)
             used = search_budget.count_request(self._account, self._redis, share)
             hour = search_budget.used_this_hour("facebook", self._account, self._redis)
             factor = search_budget.ramp_factor(self._account, self._redis)
-            if search_budget.cfg_daily_cap() > 0:
+            if knob("fb_daily_request_cap") > 0:
                 cap = search_budget.hard_cap() * factor
                 if used > cap:
                     raise RequestBudgetExceeded(f"account {self._account!r} used {used} Facebook requests today")
@@ -216,10 +214,7 @@ class ThrottleMixin:
                 cap = search_budget.new_account_cap(self._account, self._redis)
                 if cap and used > cap * search_budget.HARD_CAP_FACTOR:
                     raise RequestBudgetExceeded(f"new account {self._account!r} exceeded its daily budget")
-            if search_budget.cfg_hourly_cap() > 0 and hour > search_budget.hourly_hard_cap("facebook") * factor:
+            if knob("fb_hourly_request_cap") > 0 and hour > search_budget.hourly_hard_cap("facebook") * factor:
                 raise RequestBudgetExceeded(f"account {self._account!r} used {hour} Facebook requests this hour")
         except redis.RedisError as exc:
             raise NetworkError("Facebook budget unavailable; no request sent") from exc
-
-    def _verify_proxy_after_rest(self) -> None:
-        """Proxy xoay (13/11/2026): IP đổi giữa các lần nghỉ là bình thường - không còn đo lại IP thoát sau khi nghỉ."""

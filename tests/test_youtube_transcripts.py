@@ -1,6 +1,7 @@
 import asyncio
 
 from social_crawler.consumer.jobs import youtube as job
+from social_crawler.runtime.exit_pool import Exit
 
 
 class _Cache:
@@ -34,7 +35,7 @@ class _Kafka:
 
 def _setup(monkeypatch, transcripts, switch=True, lane="http://lane"):
     calls = []
-    job._transcript_exit_rest.clear()
+    job._transcript_pool.reset()
 
     async def fake_transcript(video_id, proxy=None):
         calls.append(video_id)
@@ -111,7 +112,7 @@ def test_blocked_proxy_falls_back_to_direct(monkeypatch):
     kafka = _Kafka()
     asyncio.run(job._publish_videos(_Cache(), kafka, [{"video_id": "a"}, {"video_id": "b"}], None))
     assert all(v.get("transcript") == TEXT for v in kafka.values)
-    assert "http://lane" in job._transcript_exit_rest  # proxy nghỉ, video sau đi thẳng
+    assert job._transcript_pool.in_cooldown(None, Exit(key="http://lane"))  # proxy nghỉ, video sau đi thẳng
 
 
 def test_every_exit_blocked_pauses_transcripts(monkeypatch):

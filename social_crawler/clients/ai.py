@@ -14,7 +14,6 @@ import os
 import random
 import re
 import time
-import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +21,7 @@ import openai
 from openai import OpenAI
 
 from social_crawler.core.logger import get_logger
+from social_crawler.core.text import slug_ascii
 
 logger = get_logger(__name__)
 
@@ -329,16 +329,6 @@ async def _with_retry(task: str, fn) -> Any:
     return None
 
 
-def _fold(text: str) -> str:
-    """Bỏ dấu, chữ thường, chỉ giữ a-z0-9 - "Steven Nguyễn" -> "stevennguyen", khớp được hashtag viết liền không dấu.
-
-    Args:
-        text: Văn bản đầu vào.
-    """
-    text = unicodedata.normalize("NFD", (text or "").lower().replace("đ", "d"))
-    return re.sub(r"[^a-z0-9]", "", text.encode("ascii", "ignore").decode())
-
-
 def _film_names(movie_context: str | None) -> list[str]:
     """Tên phim, đạo diễn, diễn viên từ khối movie_context của cinemark-api (app/ai/movie_context.py)."""
     names: list[str] = []
@@ -360,8 +350,8 @@ async def classify_hashtag_relevance(
     """True khi ứng viên đặc thù cho gốc, False khi chung chung, None khi AI tắt/chưa cấu hình/lỗi/không chắc - chỗ gọi
     giữ lại ứng viên. Ứng viên chứa tên phim / đạo diễn / diễn viên (bỏ dấu, viết liền) là relevant luôn, không cần hỏi AI:
     chat hay hụt đúng loại này."""
-    candidate = _fold(candidate_hashtag)
-    if any(len(name) >= 5 and name in candidate for name in map(_fold, _film_names(movie_context))):
+    candidate = slug_ascii(candidate_hashtag)
+    if any(len(name) >= 5 and name in candidate for name in map(slug_ascii, _film_names(movie_context))):
         logger.info("bfs_hashtag_name_match", root=root_hashtag, candidate=candidate_hashtag)
         return True
     # Tạm tắt AI duyệt hashtag (17/11/2026, cùng HASHTAG_AI_REVIEW của cinemark-api): không gọi AI, giữ ứng viên như lúc AI tắt.

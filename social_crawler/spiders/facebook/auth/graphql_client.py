@@ -28,18 +28,14 @@ from social_crawler.constants.facebook import (
     COMMENTS_REDIS_KEY_TMPL,
     DEFAULT_ACCOUNT_KEY,
     GRAPHQL_URL,
-    LONG_PAUSE_CHANCE,
-    LONG_PAUSE_MAX_SECONDS,
-    LONG_PAUSE_MIN_SECONDS,
     MAX_RETRIES,
-    MIN_REQUEST_INTERVAL_SECONDS,
     PAGE_FEED_REDIS_KEY_TMPL,
     REPLIES_REDIS_KEY_TMPL,
-    REQUEST_INTERVAL_JITTER_SECONDS,
     RETRY_BACKOFF_BASE_SECONDS,
     RETRY_BACKOFF_JITTER_SECONDS,
     THROTTLE_REDIS_KEY_TMPL,
 )
+from social_crawler.db.knobs import KNOBS, knob
 from social_crawler.spiders.common.comet_comments import CommentsMixin
 from social_crawler.spiders.common.comet_errors import (
     CheckpointRequiredError,
@@ -97,17 +93,26 @@ class FacebookGraphQLClient(CommentsMixin, CometGraphQLClient):
     DEFAULT_ACCOUNT_KEY = DEFAULT_ACCOUNT_KEY
     GRAPHQL_URL = GRAPHQL_URL
     MAX_RETRIES = MAX_RETRIES
-    MIN_REQUEST_INTERVAL_SECONDS = MIN_REQUEST_INTERVAL_SECONDS
-    REQUEST_INTERVAL_JITTER_SECONDS = REQUEST_INTERVAL_JITTER_SECONDS
-    LONG_PAUSE_CHANCE = LONG_PAUSE_CHANCE
-    LONG_PAUSE_MIN_SECONDS = LONG_PAUSE_MIN_SECONDS
-    LONG_PAUSE_MAX_SECONDS = LONG_PAUSE_MAX_SECONDS
+    # Mặc định lấy từ bảng KNOBS; giá trị đang chỉnh trên dashboard được nạp lúc khởi tạo (_load_pacing).
+    MIN_REQUEST_INTERVAL_SECONDS = KNOBS["facebook_request_interval_seconds"].default
+    REQUEST_INTERVAL_JITTER_SECONDS = KNOBS["facebook_request_jitter_seconds"].default
+    LONG_PAUSE_CHANCE = KNOBS["facebook_long_pause_chance"].default
+    LONG_PAUSE_MIN_SECONDS = KNOBS["facebook_long_pause_min_seconds"].default
+    LONG_PAUSE_MAX_SECONDS = KNOBS["facebook_long_pause_max_seconds"].default
     RETRY_BACKOFF_BASE_SECONDS = RETRY_BACKOFF_BASE_SECONDS
     RETRY_BACKOFF_JITTER_SECONDS = RETRY_BACKOFF_JITTER_SECONDS
     THROTTLE_REDIS_KEY_TMPL = THROTTLE_REDIS_KEY_TMPL
     ADAPTIVE_INTERVAL_MAX_SECONDS = ADAPTIVE_INTERVAL_MAX_SECONDS
     COMMENTS_REDIS_KEY_TMPL = COMMENTS_REDIS_KEY_TMPL
     REPLIES_REDIS_KEY_TMPL = REPLIES_REDIS_KEY_TMPL
+
+    def _load_pacing(self) -> None:
+        """Nạp giãn cách request đang chỉnh ở proxy_settings (dashboard), thay cho mặc định của lớp."""
+        self.MIN_REQUEST_INTERVAL_SECONDS = knob("facebook_request_interval_seconds")
+        self.REQUEST_INTERVAL_JITTER_SECONDS = knob("facebook_request_jitter_seconds")
+        self.LONG_PAUSE_CHANCE = knob("facebook_long_pause_chance")
+        self.LONG_PAUSE_MIN_SECONDS = knob("facebook_long_pause_min_seconds")
+        self.LONG_PAUSE_MAX_SECONDS = knob("facebook_long_pause_max_seconds")
 
     def _complete_template(self, template: dict[str, Any]) -> dict[str, Any]:
         return complete_relay_providers(template)

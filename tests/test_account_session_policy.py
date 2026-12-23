@@ -94,26 +94,6 @@ def test_url_encoded_xs_is_read():
 # một phiên một client
 
 
-@real_policy
-def test_facebook_nurture_never_opens_a_browser(monkeypatch):
-    from social_crawler.accounts import nurture
-
-    monkeypatch.setattr(account_events, "record", Mock())
-    launch = Mock(side_effect=AssertionError("must not open a browser"))
-    monkeypatch.setattr(nurture, "launch_chromium", launch)
-    outcome = nurture.nurture_one(
-        None,
-        platform="facebook",
-        account={"id": "1", "cookie": ""},
-        redis_cache=None,
-        headless=True,
-        min_scrolls=0,
-        max_scrolls=0,
-        visits=0,
-    )
-    assert outcome == "skipped"
-
-
 def test_manual_chrome_uses_the_chrome_build_the_crawler_can_impersonate():
     assert "for Testing" in open_account_browser.chrome_app_for("facebook", None)
     assert open_account_browser.chrome_app_for("threads", None) == "Google Chrome"
@@ -154,13 +134,13 @@ def test_logout_signal_names_the_header(headers, signal):
 
 @real_policy
 def test_failed_event_write_never_breaks_the_caller(monkeypatch):
-    monkeypatch.setattr(account_events.d1_pool, "record_event", Mock(side_effect=account_events.d1.D1Error("down")))
+    monkeypatch.setattr(account_events, "_sql_record_event", Mock(side_effect=account_events.d1.D1Error("down")))
     account_events.record("facebook", "a", "anything", detail=1)
 
 
 @real_policy
 def test_event_without_an_account_is_dropped(monkeypatch):
-    monkeypatch.setattr(account_events.d1_pool, "record_event", Mock(side_effect=AssertionError("no write")))
+    monkeypatch.setattr(account_events, "_sql_record_event", Mock(side_effect=AssertionError("no write")))
     account_events.record("facebook", "", "anything")
 
 

@@ -10,15 +10,19 @@ Facebook), nên được dùng lại nguyên từ đó thay vì lặp lại ở 
 
 from __future__ import annotations
 
-import time
-
 from social_crawler.clients.redis import RedisCache
 from social_crawler.constants.threads import DEFAULT_ACCOUNT_KEY, REQUIRED_LOGIN_COOKIES, STATE_REDIS_KEY_TMPL
 from social_crawler.core.logger import get_logger
-from social_crawler.spiders.facebook.auth.cookies import extract_user_agent, normalize_cookie, parse_cookie_header
+from social_crawler.spiders.common.session_state import (
+    build_storage_state_from_cookies as build_storage_state_from_cookies_for,
+)
+from social_crawler.spiders.common.session_state import parse_cookie_header
+from social_crawler.spiders.facebook.auth.cookies import extract_user_agent
 from social_crawler.spiders.threads.auth.accounts import account_key as normalize_account_key
 
 logger = get_logger(__name__)
+
+_HTTP_ONLY_COOKIES = frozenset({"sessionid", "ds_user_id"})
 
 __all__ = [
     "REQUIRED_LOGIN_COOKIES",
@@ -30,36 +34,14 @@ __all__ = [
 
 
 def build_storage_state_from_cookies(cookies: dict[str, str] | list[dict] | str) -> dict:
-    """Cùng ý tưởng với facebook.auth.cookies.build_storage_state_from_cookies, nhưng cho domain
-    cookie .threads.com."""
-    if isinstance(cookies, str):
-        cookies = parse_cookie_header(cookies)
-
-    if isinstance(cookies, dict):
-        expires = time.time() + 365 * 24 * 3600
-        cookie_list = [
-            {
-                "name": name,
-                "value": value,
-                "domain": ".threads.com",
-                "path": "/",
-                "expires": expires,
-                "httpOnly": name in ("sessionid", "ds_user_id"),
-                "secure": True,
-                "sameSite": "Lax",
-            }
-            for name, value in cookies.items()
-            if name.lower() != "useragent"
-        ]
-    else:
-        # Cookie xuất từ extension trình duyệt (sameSite "no_restriction", expirationDate...) - xem normalize_cookie.
-        cookie_list = [
-            normalize_cookie(c, ".threads.com", {"sessionid", "ds_user_id"})
-            for c in cookies
-            if isinstance(c, dict) and c.get("name")
-        ]
-
-    return {"cookies": cookie_list, "origins": []}
+    """Dựng storage_state Playwright cho domain .threads.com (logic chung ở spiders/common/session_state)."""
+    return build_storage_state_from_cookies_for(
+        cookies,
+        domain=".threads.com",
+        http_only=_HTTP_ONLY_COOKIES,
+        same_site="Lax",
+        skip_names=frozenset({"useragent"}),
+    )
 
 
 def import_cookies(cookies: dict[str, str] | list[dict] | str, account: str | None = None) -> None:

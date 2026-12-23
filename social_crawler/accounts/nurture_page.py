@@ -9,15 +9,11 @@ import random
 import re
 from urllib.parse import urljoin
 
-from social_crawler.constants.facebook import STATE_REDIS_KEY_TMPL as FB_STATE_KEY
 from social_crawler.constants.threads import STATE_REDIS_KEY_TMPL as THREADS_STATE_KEY
 from social_crawler.core.logger import get_logger
 from social_crawler.spiders.facebook.auth.browser_interaction import (
     human_wait,
     move_mouse_naturally,
-)
-from social_crawler.spiders.facebook.auth.cookies import (
-    REQUIRED_LOGIN_COOKIES as FB_REQUIRED_COOKIES,
 )
 from social_crawler.spiders.threads.auth.cookies import REQUIRED_LOGIN_COOKIES as THREADS_REQUIRED_COOKIES
 
@@ -25,14 +21,6 @@ logger = get_logger(__name__)
 
 
 PLATFORMS = {
-    "facebook": {
-        "home": "https://www.facebook.com/",
-        "state_key": FB_STATE_KEY,
-        "required_cookies": FB_REQUIRED_COOKIES,
-        "logged_out_hints": ("/login", "checkpoint"),
-        "bootstrap_hint": "python -m social_crawler.spiders.facebook.auth.bootstrap --show-browser --manual",
-        "post_href": re.compile(r"/(posts|reel|videos|permalink|photo)/|story\.php", re.IGNORECASE),
-    },
     "threads": {
         "home": "https://www.threads.com/",
         "state_key": THREADS_STATE_KEY,

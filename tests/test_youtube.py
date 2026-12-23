@@ -6,6 +6,7 @@ import pytest
 
 from social_crawler.consumer import dispatch
 from social_crawler.consumer.jobs import youtube as job
+from social_crawler.runtime.exit_pool import Exit
 from social_crawler.spiders.youtube.comment.comment import extract_comment_count
 from social_crawler.spiders.youtube.search import search
 from social_crawler.spiders.youtube.utils import parse_comment_count, parse_relative_time, parse_view_count
@@ -139,13 +140,13 @@ def test_kafka_loop_forwards_youtube_to_lane_queues(monkeypatch):
 def test_lane_proxy_falls_back_when_marked_bad(monkeypatch):
     monkeypatch.setattr(job, "_proxy_urls", lambda: ["http://a", "http://b"])
     monkeypatch.setattr(job, "worker_lane", lambda: 3)
-    job._bad_proxies.clear()
+    job._proxy_pool.reset()
     assert job._proxy() == "http://b"
     job.mark_proxy_bad("http://b")
     assert job._proxy() == "http://a"
     job.mark_proxy_bad("http://a")
     assert job._proxy() is None  # mọi proxy nghỉ -> IP máy
-    job._bad_proxies.clear()
+    job._proxy_pool.reset()
 
 
 def test_lane_and_worker_counts_come_from_settings(monkeypatch):
@@ -176,7 +177,7 @@ def test_lane_proxy_skips_a_dead_proxy(monkeypatch):
     monkeypatch.setattr(job.time, "monotonic", lambda: 10.0)
     monkeypatch.setattr(job, "_proxy_urls", lambda: ["http://dead:1"])
     monkeypatch.setattr(job, "worker_lane", lambda: 0)
-    job._bad_proxies.clear()
+    job._proxy_pool.reset()
     job._proxy_checked.clear()
 
     class Dead:
@@ -194,8 +195,8 @@ def test_lane_proxy_skips_a_dead_proxy(monkeypatch):
 
     monkeypatch.setattr(job.httpx, "AsyncClient", Dead)
     assert asyncio.run(job.lane_proxy()) is None  # proxy chết -> IP máy, không đứng chờ
-    assert "http://dead:1" in job._bad_proxies
-    job._bad_proxies.clear()
+    assert job._proxy_pool.in_cooldown(None, Exit(key="http://dead:1"))
+    job._proxy_pool.reset()
 
 
 def test_proxy_urls_loads_on_startup_and_refreshes_after_ttl(monkeypatch):
@@ -221,7 +222,7 @@ def test_lane_proxy_checks_at_startup_and_rechecks_after_ttl(monkeypatch):
     monkeypatch.setattr(job.time, "monotonic", lambda: now)
     monkeypatch.setattr(job, "_proxy_urls", lambda: ["http://proxy:1"])
     monkeypatch.setattr(job, "worker_lane", lambda: 0)
-    monkeypatch.setattr(job, "_bad_proxies", {})
+    job._proxy_pool.reset()
     monkeypatch.setattr(job, "_proxy_checked", {})
 
     class Healthy:

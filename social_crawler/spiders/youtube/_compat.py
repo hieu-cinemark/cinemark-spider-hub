@@ -1,19 +1,7 @@
-"""Thay cho app.config.* / app.exceptions của data-miner (nơi chép logic YouTube sang, 13/11/2026): logger, lỗi đổi cấu
-trúc, proxy. Proxy do chỗ gọi truyền vào từng hàm (proxy=...); get_proxy()/registry giữ cho code chép nguyên văn chạy được."""
+"""Lỗi đổi cấu trúc thay cho app.exceptions của data-miner (nơi chép logic YouTube sang, 13/11/2026). Log dùng
+core.logger.get_logger như các module khác; proxy do chỗ gọi truyền vào từng hàm (proxy=...)."""
 
 from __future__ import annotations
-
-import logging
-import os
-
-HTTP_MAX_CONNECTIONS = 20
-HTTP_MAX_KEEPALIVE = 10
-
-
-class Logger:
-    @staticmethod
-    def get(name: str) -> logging.Logger:
-        return logging.getLogger(name)
 
 
 class CrawlerBaseError(Exception):
@@ -31,12 +19,3 @@ class YouTubeStructureChangedError(CrawlerBaseError):
     def __str__(self) -> str:
         base = super().__str__()
         return f"{base} | context={self.context}" if self.context else base
-
-
-async def get_proxy() -> str | None:
-    """Proxy mặc định (YOUTUBE_PROXY_URL) cho code gọi không truyền proxy; để trống = IP máy.
-
-    Returns:
-        Chuỗi tìm được hoặc `None` khi không tạo được kết quả.
-    """
-    return os.getenv("YOUTUBE_PROXY_URL") or None
